@@ -45,9 +45,12 @@ OpenRouter; the edit is rendered locally with Remotion. Each video is a folder: 
     {"show": "card", "text": "Step 2 · Grind fresh", "bullets": ["…"], "secs": 2}
   ],
   "thumbnails": ["prompt for a YouTube thumbnail"],
-  "cutdowns": [{"scenes": [0, 4], "aspect": "9:16", "title": "…"}]
+  "cutdowns": [{"scenes": [0, 1, 2, 7], "aspect": "9:16", "title": "…"}],
+  "outro": "one short line for the end card (a string, not a scene)"
 }
 ```
+
+`cutdowns` (long videos): each is a Short cut from the same assets, the listed scene numbers in that order.
 
 ### Scene kinds (`show`)
 

@@ -92,6 +92,10 @@ def test_plan_checks(home, capsys):
     assert "scene 2: show must be" in capsys.readouterr().out
     plan["scenes"].pop()
     assert engine.check(d, plan, online=False)
+    plan["outro"] = {"show": "card", "text": "bye"}  # the writer once returned a scene here; the render crashed on it
+    assert not engine.check(d, plan, online=False)
+    plan["outro"] = "bye"
+    assert engine.check(d, plan, online=False)
     assert engine.estimate(plan)["total"] > 0
 
 
@@ -120,3 +124,9 @@ def test_key_never_leaves_openrouter(monkeypatch):
     api.call("/credits")
     api.call("https://example.com/file.mp4")
     assert seen[api.API + "/credits"] == "Bearer sk-test" and seen["https://example.com/file.mp4"] is None
+
+
+def test_writer_chapters_are_replaced():
+    d = "Toby keeps the light.\n\nChapters\n00:00 The fog\n00:17 The tower\n\nAI-generated."
+    out = engine.WRITER_CHAPTERS.sub("", d).strip()
+    assert "00:17" not in out and "Chapters" not in out and "Toby keeps the light." in out and "AI-generated." in out

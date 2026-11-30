@@ -153,8 +153,8 @@ def screenplay(plan) -> str:
 
 def write(d, plan, idea, research_text=""):
     system = (GUIDE + "\n\nYou are the writer-director. Write the complete plan for ONE video from the brief. Be specific and visual; "
-              "original; respect the dice, the budget and the rules. Never name footage sources or licences in the description: "
-              "ezv finds the footage later and appends the real credits. Output JSON only.")
+              "original; respect the dice, the budget and the rules. Never name footage sources or licences, and never write chapter "
+              "timestamps, in the description: ezv appends the real credits and chapters after the render. Output JSON only.")
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": brief(plan, idea, research_text)}]
     for attempt in range(2):
         body = ask(d, plan, msgs)

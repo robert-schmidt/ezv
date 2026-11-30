@@ -29,6 +29,7 @@ SFX_MODEL = "bytedance-seed/seed-audio-1-0"
 IMAGE_FALLBACK = "openai/gpt-5.4-image-2"
 NO_TEXT = " No text, captions, letters, logos or watermarks."
 GAP, CHAPTER_GAP = 0.3, 0.9  # seconds of air after a take, and before a chapter
+WRITER_CHAPTERS = re.compile(r"\n*^chapters:?\s*$|^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s.*$", re.M | re.I)
 SHOWS = {"image": [], "video": ["action"], "t2v": ["prompt"], "talk": ["say"], "footage": [], "card": ["text"], "title": ["text"],
          "stat": ["value", "label"], "chart": ["chart"]}
 MOVING = ("video", "t2v", "talk", "footage")
@@ -396,6 +397,12 @@ def check(d, plan, online=True) -> bool:
     for k in ("title", "style"):
         if not plan.get(k):
             errs.append(f"plan missing '{k}'")
+    for n, c in enumerate(plan.get("cutdowns") or [], 1):
+        if not (isinstance(c, dict) and c.get("scenes") and all(isinstance(i, int) and 0 <= i < len(sc) for i in c["scenes"])):
+            errs.append(f"cutdown {n}: 'scenes' must list scene numbers 0-{len(sc) - 1}")
+    for k in ("title", "description", "style", "outro"):  # text fields the render prints as-is
+        if plan.get(k) is not None and not isinstance(plan[k], str):
+            errs.append(f"'{k}' must be a string (a scene goes in 'scenes')")
     if st.get("chapters") and sc and not sc[0].get("chapter"):
         warns.append("long video: scene 0 should start a chapter (YouTube needs chapter 0:00)")
     # length, mix, rhythm
@@ -1107,6 +1114,8 @@ def render(d, plan):
     (out / "captions.srt").write_text("\n".join(f"{i + 1}\n{ts(a)} --> {ts(b)}\n{txt}\n" for i, (a, b, txt) in enumerate(srt)))
     cr = credits(plan)
     desc = plan.get("description", "").strip()
+    if chapters:  # only the render knows real timestamps: drop any chapter list the writer made up
+        desc = re.sub(r"\n{3,}", "\n\n", WRITER_CHAPTERS.sub("", desc)).strip()
     if chapters and S(plan).get("chapters"):
         desc += "\n\nChapters\n" + "\n".join(chapters)
     if cr:
@@ -1122,15 +1131,14 @@ def render(d, plan):
 
 
 def cutdowns(d, plan):
-    """plan "cutdowns": [{"scenes": [first, last], "aspect": "9:16", "title": "..."}] → out/cut<N>.mp4 from the same assets
-    (e.g. a vertical Short cut from a YouTube video)."""
+    """plan "cutdowns": [{"scenes": [0, 1, 2, 7], "aspect": "9:16", "title": "..."}] → out/cut<N>.mp4 from the same assets
+    (e.g. a vertical Short cut from a YouTube video): the scenes listed, in that order."""
     for n, c in enumerate(plan.get("cutdowns") or [], 1):
-        a, b = c["scenes"]
-        props = timeline(d, plan, only=range(a, b + 1), aspect=c.get("aspect", "9:16"))[0]
+        props = timeline(d, plan, only=c["scenes"], aspect=c.get("aspect", "9:16"))[0]
         if c.get("aspect", "9:16") in ("9:16", "4:5") and props["captions"] == "none":
             props["captions"] = "karaoke"
         raw = d / "out" / f"cut{n}.raw.mp4"
-        remotion(d, props, raw, S(plan)["res"] / 1080 if c.get("aspect", "9:16") == S(plan)["aspect"] else 1)
+        remotion(d, props, raw, S(plan)["res"] / 1080)  # res is the short side, whatever the aspect
         finish(raw, d / "out" / f"cut{n}.mp4")
         print(f"cut{n} ✓ {c.get('title', '')} ({props['total'] / props['fps']:.0f} s, {c.get('aspect', '9:16')})")
 
