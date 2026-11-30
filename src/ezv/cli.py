@@ -130,7 +130,7 @@ def main(argv=None):
         rep = setup.doctor()
         for k, v in rep.items():
             print(f"  {k:10} {v}")
-        sys.exit(0 if all("missing (required" not in v and "error" not in v for v in rep.values()) else 1)
+        sys.exit(0 if rep.get("key") == "set" and all("missing (required" not in v and "error" not in v for v in rep.values()) else 1)
     elif a.cmd == "options":
         options(a.what)
     elif a.cmd == "guide":
