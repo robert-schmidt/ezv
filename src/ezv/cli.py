@@ -1,0 +1,198 @@
+"""ezv command line. `ezv --help`, `ezv <command> --help`."""
+import argparse
+import json
+import sys
+
+from . import __version__, config, dice, engine, presets
+
+SHAPE_FLAGS = {  # flag → setting (the rest via --set key=value)
+    "aspect": "aspect", "res": "res", "fps": "fps", "length": "length", "max-cost": "max_cost", "image-model": "image_model",
+    "video-model": "video_model", "tts-model": "tts_model", "talk-model": "talk_model", "voice": "voice", "llm": "llm", "moving": "moving",
+    "talk": "talk", "captions": "captions", "music": "music", "thumbs": "thumbs", "footage": "footage", "language": "language", "polish": "polish",
+    "video-res": "video_res", "image-res": "image_res",
+}
+
+
+def shape_args(p):
+    g = p.add_argument_group("shape (any setting; see `ezv options settings`)")
+    g.add_argument("-t", "--type", help=f"video type: {', '.join(dice.names())}")
+    g.add_argument("-f", "--format", help=f"format: {', '.join(presets.FORMATS)}")
+    g.add_argument("-m", "--mode", help="low | medium | high")
+    for flag, key in SHAPE_FLAGS.items():
+        g.add_argument(f"--{flag}", dest=f"s_{key}", help=presets.SETTINGS[key][1])
+    g.add_argument("--no-fx", action="store_true", help="plain cuts, no grade or whooshes")
+    g.add_argument("--research", dest="s_research", action="store_const", const="1", help="web research before writing")
+    g.add_argument("--no-research", dest="s_research", action="store_const", const="0")
+    g.add_argument("--sfx", dest="s_sfx", action="store_const", const="1")
+    g.add_argument("--no-sfx", dest="s_sfx", action="store_const", const="0")
+    g.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="any other setting")
+    g.add_argument("--seed", type=int, help="make the dice repeatable")
+
+
+def overrides(a) -> dict:
+    out = {k[2:]: presets.parse(k[2:], v) for k, v in vars(a).items() if k.startswith("s_") and v is not None}
+    if getattr(a, "no_fx", False):
+        out["fx"] = False
+    for kv in a.set:
+        k, _, v = kv.partition("=")
+        if k not in presets.SETTINGS:
+            raise SystemExit(f"unknown setting '{k}': {', '.join(presets.SETTINGS)}")
+        out[k] = presets.parse(k, v)
+    return out
+
+
+def options(what):
+    if what in (None, "modes"):
+        print("MODES (--mode)")
+        for k, m in presets.MODES.items():
+            print(f"  {k:7} {m['about']}\n          res {m['res']}p · max ${m['max_cost']} · moving {m['moving']:.0%} · images {m['image_model']} · writer {m['llm']}")
+    if what in (None, "formats"):
+        print("FORMATS (--format)")
+        for k, f in presets.FORMATS.items():
+            print(f"  {k:10} {f['aspect']:5} ~{f['length']}s  {f['about']}")
+    if what in (None, "types"):
+        print("TYPES (--type)  [yours: ~/.config/ezv/templates/*.json or ./ezv-templates/*.json]")
+        for n in dice.names():
+            print(f"  {n:12} {dice.template(n).get('about', '')}")
+    if what in (None, "settings"):
+        print("SETTINGS (--flag or --set key=value; defaults in config 'settings')")
+        for k, (t, h) in presets.SETTINGS.items():
+            print(f"  {k:12} {t.__name__:5} {h}")
+    if what == "voices":
+        for k, v in dice.VOICES.items():
+            print(f"  {k:9} {v}")
+    if what == "cameras":
+        for k, v in engine.CAMERAS.items():
+            print(f"  {k:18} {v}")
+
+
+MCP_SNIPPETS = {
+    "claude": ("Claude Code", "claude mcp add ezv -- ezv mcp      # or the plugin: /plugin marketplace add robert-schmidt/ezv"),
+    "cursor": ("Cursor (~/.cursor/mcp.json)", json.dumps({"mcpServers": {"ezv": {"command": "ezv", "args": ["mcp"]}}}, indent=2)),
+    "vscode": ("VS Code / GitHub Copilot (.vscode/mcp.json)", json.dumps({"servers": {"ezv": {"type": "stdio", "command": "ezv", "args": ["mcp"]}}}, indent=2)),
+    "opencode": ("opencode (opencode.json)", json.dumps({"$schema": "https://opencode.ai/config.json", "mcp": {"ezv": {"type": "local", "command": ["ezv", "mcp"], "enabled": True}}}, indent=2)),
+    "codex": ("Codex (~/.codex/config.toml)", '[mcp_servers.ezv]\ncommand = "ezv"\nargs = ["mcp"]\nstartup_timeout_sec = 30\ntool_timeout_sec = 600'),
+    "gemini": ("Gemini CLI (~/.gemini/settings.json)", json.dumps({"mcpServers": {"ezv": {"command": "ezv", "args": ["mcp"]}}}, indent=2)),
+    "windsurf": ("Windsurf (~/.codeium/windsurf/mcp_config.json)", json.dumps({"mcpServers": {"ezv": {"command": "ezv", "args": ["mcp"]}}}, indent=2)),
+}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="ezv", description="ezv: an AI video director. One line in, a finished video out.")
+    p.add_argument("--version", action="version", version=f"ezv {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    x = sub.add_parser("init", help="first-time setup: OpenRouter key and defaults")
+    x.add_argument("--key", help="OpenRouter API key (else asked, hidden, or $OPENROUTER_API_KEY)")
+    x.add_argument("--mode"), x.add_argument("--format"), x.add_argument("--type"), x.add_argument("--workdir")
+    x.add_argument("--deny", help="comma-separated model id prefixes never to use, e.g. google/")
+    sub.add_parser("setup", help="install the renderer (Remotion, one time)")
+    sub.add_parser("doctor", help="check tools, key, credit and renderer")
+    x = sub.add_parser("options", help="modes, formats, types, settings, voices, cameras")
+    x.add_argument("what", nargs="?", choices=["modes", "formats", "types", "settings", "voices", "cameras"])
+    sub.add_parser("guide", help="the director's guide: workflow and plan format")
+    x = sub.add_parser("roll", help="roll the dice for a type/format/mode (no cost)")
+    shape_args(x)
+    x = sub.add_parser("new", help="create a video folder with settings and dice, to write plan.json yourself")
+    x.add_argument("slug"), shape_args(x)
+    x.add_argument("--force", action="store_true")
+    x = sub.add_parser("script", help="idea → research → plan.json + script.md (LLM)")
+    x.add_argument("idea"), x.add_argument("--slug"), shape_args(x)
+    x.add_argument("--force", action="store_true")
+    x = sub.add_parser("make", help="idea → finished video (script + every stage)")
+    x.add_argument("idea", nargs="?"), x.add_argument("--slug"), shape_args(x)
+    x.add_argument("--force", action="store_true")
+    x.add_argument("--preview", action="store_true", help="stop at a half-resolution preview instead of the final render")
+    x = sub.add_parser("run", help=f"run stages of a video: {', '.join(engine.ORDER)}, preview (default: all)")
+    x.add_argument("slug"), x.add_argument("stages", nargs="*")
+    x = sub.add_parser("check", help="validate a plan, estimate cost")
+    x.add_argument("slug")
+    x = sub.add_parser("status", help="progress, spend and outputs of a video")
+    x.add_argument("slug")
+    sub.add_parser("list", help="videos in the workdir")
+    x = sub.add_parser("find", help="search openly licensed footage (or --images)")
+    x.add_argument("query", nargs="+"), x.add_argument("--images", action="store_true"), x.add_argument("-n", type=int, default=6)
+    x = sub.add_parser("scout", help="shot list + licence of a YouTube video, to pick from/to")
+    x.add_argument("src")
+    sub.add_parser("mcp", help="run the MCP server (stdio) for AI coding tools")
+    x = sub.add_parser("mcp-config", help="print the MCP config for an AI tool")
+    x.add_argument("tool", nargs="?", choices=list(MCP_SNIPPETS))
+    a = p.parse_args(argv)
+
+    if a.cmd == "init":
+        from . import setup
+        setup.init(a.key, a.mode, a.format, a.type, a.workdir, a.deny)
+        print("next: `ezv setup` (renderer), then `ezv make \"your idea\" --mode low`")
+    elif a.cmd == "setup":
+        from . import setup
+        print("renderer ✓", setup.ensure_remotion())
+    elif a.cmd == "doctor":
+        from . import setup
+        rep = setup.doctor()
+        for k, v in rep.items():
+            print(f"  {k:10} {v}")
+        sys.exit(0 if all("missing (required" not in v and "error" not in v for v in rep.values()) else 1)
+    elif a.cmd == "options":
+        options(a.what)
+    elif a.cmd == "guide":
+        from .writer import GUIDE
+        print(GUIDE)
+    elif a.cmd == "roll":
+        s = presets.resolve(a.mode, a.format, overrides(a))
+        print(json.dumps({"settings": s, "dice": dice.roll(a.type or config.load()["type"], s, a.seed)}, indent=1, ensure_ascii=False))
+    elif a.cmd == "new":
+        from . import writer
+        d, _ = writer.new(a.slug, a.type, a.format, a.mode, overrides(a), seed=a.seed, force=a.force)
+        print(f"✓ {d / 'plan.json'}: fill in title, style, characters, scenes (ezv guide), then `ezv check {a.slug}`")
+    elif a.cmd == "script":
+        from . import writer
+        d, ok = writer.script(a.idea, a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force)
+        print(f"next: `ezv run {d.name}`" if ok else f"fix the ✗ lines in {d / 'plan.json'}, then `ezv check {d.name}`")
+        sys.exit(0 if ok else 1)
+    elif a.cmd == "make":
+        from . import writer
+        if a.idea:
+            d, ok = writer.script(a.idea, a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force)
+            if not ok:
+                sys.exit(f"the plan needs fixing first: {d / 'plan.json'} (then `ezv run {d.name}`)")
+        elif a.slug:
+            d = config.video_dir(a.slug)
+        else:
+            sys.exit("give an idea, or --slug of an existing plan")
+        stages = [s for s in engine.ORDER if s not in ("render", "cutdowns")] + ["preview"] if a.preview else None
+        engine.run(d, engine.load(d), stages)
+        print(f"done: {d / 'out'}")
+    elif a.cmd == "run":
+        d = config.video_dir(a.slug)
+        bad = [s for s in a.stages if s not in engine.STAGES and s != "sources"]
+        if bad:
+            sys.exit(f"unknown stage(s) {bad}: {', '.join(engine.ORDER)}, preview")
+        engine.run(d, engine.load(d), a.stages or None)
+    elif a.cmd == "check":
+        d = config.video_dir(a.slug)
+        sys.exit(0 if engine.check(d, engine.load(d)) else 1)
+    elif a.cmd == "status":
+        d = config.video_dir(a.slug)
+        print((d / "status.json").read_text() if (d / "status.json").exists() else f"no runs yet for {d}")
+    elif a.cmd == "list":
+        w = config.workdir()
+        for f in sorted(w.glob("*/plan.json")) if w.exists() else []:
+            pl = json.loads(f.read_text())
+            st = json.loads((f.parent / "status.json").read_text()) if (f.parent / "status.json").exists() else {}
+            print(f"  {f.parent.name:40} {pl.get('settings', {}).get('format', '?'):9} {st.get('stage', 'planned'):9} ${st.get('spent', 0):.2f}  {pl.get('title', '')[:50]}")
+    elif a.cmd == "find":
+        from . import sources
+        sources.show(" ".join(a.query), "image" if a.images else "video", a.n)
+    elif a.cmd == "scout":
+        from . import sources
+        sources.scout(a.src)
+    elif a.cmd == "mcp":
+        from . import mcp_server
+        mcp_server.main()
+    elif a.cmd == "mcp-config":
+        for k, (name, snip) in MCP_SNIPPETS.items():
+            if a.tool in (None, k):
+                print(f"# {name}\n{snip}\n")
+
+
+if __name__ == "__main__":
+    main()

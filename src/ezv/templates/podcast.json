@@ -1,0 +1,56 @@
+{
+ "about": "two (or three) recurring hosts talking: consistent faces and voices, lip-synced, cutaways to visuals",
+ "speakers": [
+  2,
+  3
+ ],
+ "characters": [
+  2,
+  3
+ ],
+ "kinds": {
+  "talk": 6,
+  "image": 1,
+  "video": 2,
+  "card": 1
+ },
+ "structures": {
+  "cold open banter, then the topic": {},
+  "one host explains, the other pushes back": {},
+  "hot take, then the evidence": {},
+  "listener question, answered": {},
+  "three quick topics": {
+   "lo": 45
+  }
+ },
+ "angles": [
+  "the sceptic vs the believer",
+  "the expert and the newcomer",
+  "two friends disagreeing",
+  "the insider story",
+  "rapid-fire takes"
+ ],
+ "looks": [
+  "warm podcast studio, two microphones on arms, soft practical lights, shallow depth of field",
+  "cosy late-night radio booth, neon sign out of focus",
+  "minimal white studio, acoustic panels, cinematic key light"
+ ],
+ "deliveries": [
+  "relaxed and conversational",
+  "playful, teasing",
+  "thoughtful, unhurried",
+  "animated, interrupting"
+ ],
+ "cameras": [
+  "close-up",
+  "medium two-shot",
+  "over-the-shoulder",
+  "push-in",
+  "static",
+  "handheld"
+ ],
+ "guide": "Podcast: define each host in 'characters' (name, look, voice, personality) and keep them identical in every scene: every talk scene shows ONE speaking host ('speaker' = character id, 'cast' = [that id]). Alternate speakers in short turns (1-3 sentences). Natural reactions ('Wait, really?'), interruptions sparingly. Cut away to an image/video every 3-4 turns to show what they talk about. Same studio in every talk prompt.",
+ "rules": [
+  "Hosts are original characters, never real people."
+ ]
+}

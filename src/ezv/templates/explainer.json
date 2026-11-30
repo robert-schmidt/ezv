@@ -1,0 +1,34 @@
+{
+ "about": "how something works, one idea at a time, with diagrams, numbers and analogies",
+ "kinds": {
+  "image": 2,
+  "video": 3,
+  "t2v": 1,
+  "stat": 1,
+  "chart": 1,
+  "card": 2
+ },
+ "structures": {
+  "question, then the mechanism": {},
+  "three steps": {},
+  "myth vs reality": {},
+  "zoom in, layer by layer": {},
+  "one number, explained": {
+   "hi": 90
+  }
+ },
+ "angles": [
+  "the hidden mechanism",
+  "the analogy that makes it click",
+  "why it's built this way",
+  "the trade-off nobody mentions",
+  "what would happen without it"
+ ],
+ "looks": [
+  "clean modern 3D render, soft studio light",
+  "blueprint and technical drawing",
+  "cutaway illustration, labelled parts",
+  "isometric miniature diorama"
+ ],
+ "guide": "Explainer: one idea per scene. Use an analogy early. Numbers go on stat/chart scenes with a source. Cards hold the key term in 1-4 words. End with the one-sentence takeaway."
+}

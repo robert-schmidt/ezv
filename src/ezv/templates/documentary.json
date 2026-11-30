@@ -1,0 +1,63 @@
+{
+ "about": "a narrated documentary: real story, sourced facts, footage where it exists, AI reconstructions labelled",
+ "speakers": [
+  1,
+  1
+ ],
+ "kinds": {
+  "image": 2,
+  "video": 3,
+  "footage": 3,
+  "stat": 1,
+  "chart": 1,
+  "card": 1
+ },
+ "structures": {
+  "cold open on the key moment, then rewind": {},
+  "timeline, date by date": {
+   "lo": 40
+  },
+  "follow the money": {},
+  "myth, then the evidence": {},
+  "slow burn to one reveal": {
+   "pace": 1.2
+  },
+  "one question, answered": {
+   "hi": 90
+  }
+ },
+ "angles": [
+  "the document that proves it",
+  "who knew, and when",
+  "the warning that was ignored",
+  "the person who noticed first",
+  "how long it stayed hidden",
+  "what it cost, in lives or money",
+  "the official story vs the record"
+ ],
+ "looks": [
+  "1970s 16mm documentary film look",
+  "cold blue forensic photography",
+  "noir chiaroscuro reconstruction",
+  "satellite and aerial survey view",
+  "desk-lamp still life of files and objects",
+  "archival newsprint texture"
+ ],
+ "deliveries": [
+  "measured and grave",
+  "calm and forensic",
+  "warm storyteller",
+  "quiet and intimate"
+ ],
+ "endings": [
+  "where it stands today",
+  "the part still unknown",
+  "the one number to remember",
+  "what happened next"
+ ],
+ "guide": "Documentary: every number, date, name and quote must come from the research (cite it in scene 'source'). Label AI pictures of real events with credit 'AI reconstruction'. Prefer real footage (show footage with a 'query') for real places, events and machines. Open on the most striking moment, explain the mechanism, end on the consequence.",
+ "rules": [
+  "Every claim sourced in research.md.",
+  "Fact, allegation and open question are labelled as such."
+ ]
+}

@@ -1,0 +1,55 @@
+{
+ "about": "deadpan AI comedy: absurd premise played completely straight",
+ "speakers": [
+  1,
+  2
+ ],
+ "kinds": {
+  "video": 4,
+  "t2v": 2,
+  "image": 1,
+  "card": 1,
+  "talk": 1
+ },
+ "structures": {
+  "mockumentary": {},
+  "nature documentary of something mundane": {},
+  "infomercial for a terrible product": {},
+  "serious news about nonsense": {},
+  "escalation to absurdity": {}
+ },
+ "angles": [
+  "the gap between confidence and reality",
+  "an object with feelings",
+  "a tiny problem treated as a crisis",
+  "the expert who knows nothing"
+ ],
+ "looks": [
+  "deadpan nature documentary photography",
+  "overlit 1990s infomercial",
+  "solemn museum catalogue photography",
+  "earnest corporate stock-photo style"
+ ],
+ "deliveries": [
+  "deadpan",
+  "overly earnest",
+  "breathless",
+  "dry and sceptical"
+ ],
+ "endings": [
+  "punchline",
+  "anticlimax",
+  "loops into the first shot",
+  "cut off mid-word"
+ ],
+ "fx": [
+  "zoom-punch",
+  "shake",
+  "freeze",
+  "vhs"
+ ],
+ "guide": "Comedy: at least three jokes and one big laugh. Play it straight: the narration never admits it's funny. Punch at the situation, never at real people or groups.",
+ "rules": [
+  "No real people, no punching down, nothing that could pass as real news."
+ ]
+}

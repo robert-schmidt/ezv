@@ -1,0 +1,36 @@
+{
+ "about": "a news brief: what happened, why it matters, what's next — sourced and dated",
+ "kinds": {
+  "footage": 3,
+  "image": 2,
+  "card": 2,
+  "stat": 1,
+  "video": 1
+ },
+ "structures": {
+  "inverted pyramid": {},
+  "what, why, what next": {},
+  "three things to know": {}
+ },
+ "angles": [
+  "why it matters to you",
+  "the number behind the headline",
+  "who wins, who loses",
+  "what happens next"
+ ],
+ "looks": [
+  "clean newsroom graphics, map textures",
+  "documentary photography, available light",
+  "satellite and aerial survey view"
+ ],
+ "deliveries": [
+  "calm and clear",
+  "urgent, building",
+  "matter-of-fact"
+ ],
+ "captions": [
+  "plain",
+  "karaoke"
+ ],
+ "guide": "News: date everything ('as of <date>'). Lead with what happened in one sentence. Every fact from the research with a source. Prefer real footage via 'query'. AI pictures of real events carry credit 'AI illustration'. No speculation presented as fact."
+}

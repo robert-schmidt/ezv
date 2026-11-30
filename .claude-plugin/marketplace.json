@@ -1,0 +1,12 @@
+{
+  "name": "ezv",
+  "description": "ezv: an AI video director for Claude Code",
+  "owner": { "name": "Robert Schmidt" },
+  "plugins": [
+    {
+      "name": "ezv",
+      "source": "./plugins/ezv",
+      "description": "Make videos from one line: script with dialogue and camera directions, voices, consistent characters, AI clips, licensed footage, music, captions, render. Starts the `ezv` command, installed with `uv tool install git+https://github.com/robert-schmidt/ezv`."
+    }
+  ]
+}

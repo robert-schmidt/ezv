@@ -1,0 +1,168 @@
+{
+ "about": "shared pools every type starts from (a type's own lists are added to these unless it says \"replace\")",
+ "speakers": [
+  1,
+  1
+ ],
+ "characters": [
+  0,
+  0
+ ],
+ "kinds": {
+  "image": 3,
+  "video": 3,
+  "t2v": 1,
+  "card": 1
+ },
+ "structures": {
+  "hook, build, payoff": {},
+  "cold open, then rewind": {},
+  "problem, turn, answer": {}
+ },
+ "angles": [
+  "the detail everyone skips",
+  "the number that changes the picture",
+  "what happens next",
+  "the surprising cause",
+  "the human cost",
+  "the before and after"
+ ],
+ "looks": [
+  "cinematic photoreal, shallow depth of field, moody light",
+  "clean modern 3D render, soft studio light",
+  "editorial illustration, bold shapes",
+  "35mm film still, natural grain",
+  "isometric miniature diorama",
+  "documentary photography, available light"
+ ],
+ "deliveries": [
+  "warm and confident",
+  "calm and clear",
+  "curious, building",
+  "dry and witty",
+  "energetic",
+  "intimate, close to the mic"
+ ],
+ "endings": [
+  "callback to the opening",
+  "the one thing to remember",
+  "an open question",
+  "what to do next",
+  "a twist in the last line"
+ ],
+ "hooks": [
+  "a startling fact",
+  "a question the viewer can't answer",
+  "the ending first",
+  "a bold claim, then the proof",
+  "a moment of tension"
+ ],
+ "cameras": [
+  "push-in",
+  "pull-out",
+  "pan-left",
+  "pan-right",
+  "tilt-up",
+  "drift",
+  "orbit",
+  "dolly-in",
+  "tracking",
+  "crane-up",
+  "handheld",
+  "static",
+  "close-up",
+  "wide"
+ ],
+ "palettes": [
+  [
+   "#0B0C0E",
+   "#F4EFE3",
+   "#D9B45A",
+   "#5CC8FF"
+  ],
+  [
+   "#0A1A2F",
+   "#EAF2FF",
+   "#4DA3FF",
+   "#FF5A4E"
+  ],
+  [
+   "#111111",
+   "#FFFFFF",
+   "#FFC400",
+   "#FF3B6B"
+  ],
+  [
+   "#F2F0EA",
+   "#111111",
+   "#D7261E",
+   "#2A6FDB"
+  ],
+  [
+   "#14100C",
+   "#F3ECDD",
+   "#D9A93D",
+   "#9BE31D"
+  ],
+  [
+   "#0F0A1E",
+   "#F5F0FF",
+   "#A78BFA",
+   "#34D399"
+  ]
+ ],
+ "display_fonts": [
+  "Oswald",
+  "Anton",
+  "BebasNeue",
+  "PlayfairDisplay",
+  "Montserrat",
+  "ArchivoBlack"
+ ],
+ "body_fonts": [
+  "Inter",
+  "Inter",
+  "Montserrat",
+  "Oswald"
+ ],
+ "captions": [
+  "karaoke",
+  "karaoke",
+  "plain",
+  "punch",
+  "typewriter"
+ ],
+ "fx": [
+  "zoom-punch",
+  "shake",
+  "freeze",
+  "flash"
+ ],
+ "music": {
+  "instruments": [
+   "pizzicato",
+   "harp",
+   "music box",
+   "harpsichord",
+   "bass",
+   "pad"
+  ],
+  "modes": [
+   "minor",
+   "dorian",
+   "major",
+   "lydian"
+  ],
+  "bpm": [
+   70,
+   112
+  ],
+  "silence": 0.1
+ },
+ "guide": "",
+ "rules": [
+  "Original script: a real angle, not a summary.",
+  "Never depict or voice a real, identifiable person.",
+  "No real brand logos in generated images."
+ ]
+}

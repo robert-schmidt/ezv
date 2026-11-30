@@ -1,0 +1,38 @@
+{
+ "about": "a promo or product ad: problem, product, proof, call to action",
+ "kinds": {
+  "video": 4,
+  "image": 2,
+  "card": 2,
+  "stat": 1
+ },
+ "structures": {
+  "problem, agitate, solve": {},
+  "before and after": {},
+  "three benefits": {},
+  "testimonial-style story": {}
+ },
+ "angles": [
+  "the frustration it removes",
+  "the moment it pays off",
+  "the unexpected use",
+  "the side-by-side comparison",
+  "the feeling, not the feature"
+ ],
+ "looks": [
+  "premium product photography, studio light, glossy reflections",
+  "lifestyle photography, golden hour",
+  "bold flat colour backgrounds, playful product shots"
+ ],
+ "deliveries": [
+  "energetic",
+  "warm and confident",
+  "cool and minimal"
+ ],
+ "endings": [
+  "call to action",
+  "the logo moment",
+  "a promise"
+ ],
+ "guide": "Ad: the product is the user's (described in the idea); never use real third-party brands. First 2 seconds: the problem or the payoff. Benefits, not specs. Final card = the call to action in 2-6 words. Keep claims modest and true; no fake testimonials attributed to real people."
+}

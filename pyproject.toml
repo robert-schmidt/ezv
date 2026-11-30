@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ezv-video"
+version = "0.1.0"
+description = "ezv: an AI video director for any AI coding tool. One line in, a finished video out (Shorts, TikTok, Reels, YouTube): script with dialogue and camera directions, voices, consistent characters, AI clips, licensed footage, music, captions, render. OpenRouter for every model, Remotion for the edit."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["video", "ai video", "video generation", "mcp", "claude code", "copilot", "opencode", "openrouter", "remotion", "shorts", "tiktok", "youtube", "text to video", "director"]
+dependencies = [
+    "mcp>=2.0,<3",   # `ezv mcp`: the server AI coding tools talk to
+    "numpy>=1.24",   # the procedural music only (a pure-Python pluck loop is ~50x slower)
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+ezv = "ezv.cli:main"
+
+[project.urls]
+Repository = "https://github.com/robert-schmidt/ezv"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ezv = ["GUIDE.md", "templates/*.json", "remotion/package.json", "remotion/package-lock.json", "remotion/src/*.tsx", "remotion/src/*.ts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

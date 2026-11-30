@@ -1,0 +1,46 @@
+{
+ "about": "an interviewer and a guest (expert, character, eyewitness): Q&A with consistent faces, lower-thirds, B-roll",
+ "speakers": [
+  2,
+  2
+ ],
+ "characters": [
+  1,
+  2
+ ],
+ "kinds": {
+  "talk": 5,
+  "image": 2,
+  "video": 2,
+  "card": 1
+ },
+ "structures": {
+  "the big question first": {},
+  "chronological life story": {},
+  "five questions": {
+   "lo": 45
+  },
+  "hard questions, honest answers": {}
+ },
+ "angles": [
+  "the guest's turning point",
+  "the question nobody asks them",
+  "the mistake they learned from",
+  "a day in their life",
+  "the future they see"
+ ],
+ "looks": [
+  "documentary interview setup, guest off-centre, soft window light, dark background",
+  "news studio interview, two chairs, city skyline behind",
+  "field interview on location, natural light"
+ ],
+ "cameras": [
+  "close-up",
+  "medium shot",
+  "over-the-shoulder",
+  "push-in",
+  "static",
+  "wide"
+ ],
+ "guide": "Interview: the interviewer's questions are short; the guest answers in 2-4 sentences. The guest is a fictional character (an 'expert' archetype), never a real person. Give the guest a lower-third (scene 'lower': {\"name\", \"role\"}) the first time they speak. Insert B-roll (image/video) over long answers: the guest keeps speaking ('speaker') while the picture shows what they describe."
+}

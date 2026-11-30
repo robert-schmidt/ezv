@@ -1,0 +1,38 @@
+{
+ "about": "step-by-step guidelines or a how-to: numbered steps, clear cards, demonstrations",
+ "kinds": {
+  "card": 3,
+  "image": 2,
+  "video": 2,
+  "t2v": 1
+ },
+ "structures": {
+  "the result first, then the steps": {},
+  "numbered steps": {},
+  "common mistakes, then the right way": {},
+  "checklist": {}
+ },
+ "angles": [
+  "the fastest way",
+  "the beginner's version",
+  "the pro tip most people miss",
+  "the mistake that costs you",
+  "the 80/20 version"
+ ],
+ "looks": [
+  "clean bright product photography, white background",
+  "top-down hands-on workshop shot",
+  "friendly flat illustration",
+  "clean modern 3D render, soft studio light"
+ ],
+ "deliveries": [
+  "calm and clear",
+  "friendly teacher",
+  "energetic coach"
+ ],
+ "captions": [
+  "plain",
+  "karaoke"
+ ],
+ "guide": "Tutorial: show the end result in the first scene. Each step = a card scene with the step number and 2-5 words ('text': 'Step 2 · Prime the wall') followed by a demonstration image/video. Imperative voice. One action per step. End with a recap card listing the steps ('bullets')."
+}

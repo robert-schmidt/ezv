@@ -1,0 +1,1172 @@
+"""The pipeline: a plan.json (the script, scene by scene) → voices, stills, AI clips, footage, music → a Remotion render.
+
+Ported from the channel pipelines it grew out of (stdlib Python + ffmpeg + Remotion). Every asset is cached under the
+video folder by a hash of its inputs, so editing one scene and re-running only remakes that scene, and a failed run
+resumes where it stopped. Every paid call is checked against settings.max_cost first.
+
+videos/<slug>/plan.json   the source of truth (ezv guide documents it)
+  audio/ img/ clips/ footage/ sfx/   cached assets      cost.log   every $ spent      status.json   progress
+  out/  video.mp4, captions.srt, description.txt, metadata.json, thumb*.jpg, cut*.mp4, QA sheets
+"""
+import base64
+import difflib
+import json
+import random
+import re
+import shutil
+import subprocess
+import time
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import api, config, presets
+from .api import h, save
+
+TALK_AUDIO = ("heygen/heygen-avatar-6", "heygen/heygen-avatar-6-turbo")  # lip-sync models that take our own voice track
+SCRIBE = "elevenlabs/scribe-v2"
+SFX_MODEL = "bytedance-seed/seed-audio-1-0"
+IMAGE_FALLBACK = "openai/gpt-5.4-image-2"
+NO_TEXT = " No text, captions, letters, logos or watermarks."
+GAP, CHAPTER_GAP = 0.3, 0.9  # seconds of air after a take, and before a chapter
+SHOWS = {"image": [], "video": ["action"], "t2v": ["prompt"], "talk": ["say"], "footage": [], "card": ["text"], "title": ["text"],
+         "stat": ["value", "label"], "chart": ["chart"]}
+MOVING = ("video", "t2v", "talk", "footage")
+DRAWN = ("image", "video", "talk")  # scenes that need a still (generated from 'prompt', or a 'file' / 'photo')
+CAMERAS = {  # name: words for an AI clip's prompt (stills get the same move locally, in Remotion)
+    "push-in": "slow push in", "pull-out": "slow pull back", "pan-left": "slow pan left", "pan-right": "slow pan right", "tilt-up": "slow tilt up",
+    "tilt-down": "slow tilt down", "drift": "gentle floating camera drift", "orbit": "slow orbit around the subject", "dolly-in": "smooth dolly in",
+    "tracking": "tracking shot following the subject", "crane-up": "crane shot rising up", "handheld": "handheld camera, subtle shake",
+    "static": "locked-off static camera", "close-up": "close-up, shallow depth of field", "wide": "wide establishing shot",
+    "crash-zoom": "fast crash zoom in", "over-the-shoulder": "over-the-shoulder shot", "medium two-shot": "medium two-shot",
+    "medium shot": "medium shot", "aerial": "aerial drone shot"}
+POLISH_V = 1
+PAUSE = {".": 0.50, "!": 0.50, "?": 0.50, ":": 0.40, ";": 0.40, ",": 0.20}
+TONE = ("highpass=f=70,equalizer=f=250:t=q:w=1:g=-1.5,equalizer=f=3200:t=q:w=0.9:g=2,deesser=i=0.4:m=0.5:f=0.5:s=o,"
+        "acompressor=threshold=-24dB:ratio=2.2:attack=15:release=180:makeup=3:knee=6,alimiter=limit=0.85:level=disabled")
+BANNED = ("delve", "tapestry", "game[- ]?changer", "buckle up", "let's dive in", "in today's video", "it's important to note", "unlock",
+          "navigate the landscape", "revolutioni[sz]e", "smash that like", "welcome back", "in this video")
+
+
+def pmap(fn, items, workers=4):
+    with ThreadPoolExecutor(workers) as ex:
+        return list(ex.map(fn, items))
+
+
+def ff(*args):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *map(str, args)], check=True)
+
+
+def probe(f) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)],
+                         capture_output=True, text=True, check=True).stdout
+    return float(out.strip())
+
+
+def spoken(text) -> str:  # strip [audio tags] and *stress* marks, for captions and word counts
+    return re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", "", str(text or "")).replace("*", "")).strip()
+
+
+tok = lambda w: re.sub(r"[^a-z0-9']", "", w.lower())
+
+
+# ---------- plan helpers ----------
+def S(plan) -> dict:
+    return plan["settings"]
+
+
+def fps(plan) -> int:
+    return int(S(plan).get("fps", 30))
+
+
+def frame(plan) -> tuple[int, int]:  # the composition (short side 1080)
+    return presets.size(S(plan)["aspect"])
+
+
+def out_size(plan) -> tuple[int, int]:  # the delivered pixels
+    w, hh = frame(plan)
+    k = S(plan)["res"] / 1080
+    return round(w * k / 2) * 2, round(hh * k / 2) * 2
+
+
+def characters(plan) -> dict:
+    return plan.get("characters") or {}
+
+
+def cast_of(s) -> list:
+    c = s.get("cast") or []
+    return [c] if isinstance(c, str) else list(c)
+
+
+def voice_of(plan, s) -> tuple[str, str, str]:
+    """(tts model, voice, delivery) for a scene's speaker: a character's own voice, else the narrator's."""
+    sp, chars = s.get("speaker") or "narrator", characters(plan)
+    dice_cast = {c["id"]: c for c in (plan.get("dice") or {}).get("cast", [])}
+    who = chars.get(sp) or dice_cast.get(sp) or plan.get("narrator") or dice_cast.get("narrator") or {}
+    return who.get("model") or S(plan)["tts_model"], who.get("voice") or S(plan).get("voice") or "george", who.get("delivery", "")
+
+
+def talk_own_voice(plan) -> bool:
+    return S(plan).get("talk") == "lipsync" and S(plan)["talk_model"] in TALK_AUDIO
+
+
+def is_lipsync(plan, s) -> bool:
+    return s.get("show") == "talk" and S(plan).get("talk") == "lipsync"
+
+
+def voiced(plan, s) -> bool:  # narrated by our TTS (a HeyGen-voiced talk clip speaks for itself)
+    return bool(s.get("say")) and not (is_lipsync(plan, s) and not talk_own_voice(plan))
+
+
+def takes(plan) -> list:
+    """Narration is voiced one take per paragraph (a chapter, or a run of one speaker) so the prosody is natural, then cut
+    into per-scene clips on word timestamps."""
+    out = []
+    for s in plan["scenes"]:
+        v = voiced(plan, s)
+        if s.get("chapter") or not out or (v and out[-1] and voice_of(plan, out[-1][-1]) != voice_of(plan, s)):
+            out.append([])
+        if v:
+            out[-1].append(s)
+    return [t for t in out if t]
+
+
+def _pron_re(k):
+    return rf"(?<!\w){re.escape(k)}(?!\w)"
+
+
+def apply_pron(plan, text):  # plan "pron": {"CUDA": "Cooda"}: the spoken form, for the TTS only
+    for k, v in (plan.get("pron") or {}).items():
+        text = re.sub(_pron_re(k), lambda m, v=v: v, text)
+    return text
+
+
+def unpron(plan, words):  # Scribe heard the spoken form: put the script's spelling back for the captions
+    pron = {k: re.sub(r"[^a-z0-9' ]", "", v.lower()).split() for k, v in (plan.get("pron") or {}).items()}
+    if pron:
+        words = [w for w in words if w.get("type", "word") == "word" and w["word"].strip()]
+    for k, v in pron.items():
+        i, out = 0, []
+        while i < len(words):
+            seg = words[i:i + len(v)]
+            if v and len(seg) == len(v) and all(tok(w["word"]) == t for w, t in zip(seg, v)):
+                tail = re.search(r"[^\w]*$", seg[-1]["word"].strip())[0]
+                out.append(seg[0] | {"word": k + tail, "end": seg[-1]["end"]})
+                i += len(v)
+            else:
+                out.append(words[i])
+                i += 1
+        words = out
+    return words
+
+
+def polish(plan) -> int:
+    return int(S(plan).get("polish") or 0)
+
+
+def take_id(plan, take):
+    say = " ".join(s["say"] for s in take)
+    return h(*voice_of(plan, take[0]), *(s["say"] for s in take), *[f"{k}={v}" for k, v in sorted((plan.get("pron") or {}).items()) if re.search(_pron_re(k), say)])
+
+
+def audio_path(d, plan, s):  # None for a scene without our narration
+    for take in takes(plan):
+        for k, x in enumerate(take):
+            if x is s:
+                return d / "audio" / f"{take_id(plan, take)}_{k:02d}{f'.v{POLISH_V}' if polish(plan) else ''}.wav"
+
+
+def style(plan) -> str:
+    return plan.get("style", "")
+
+
+def char_path(d, plan, cid):
+    c = characters(plan)[cid]
+    if c.get("ref"):
+        return (d / c["ref"]) if not Path(c["ref"]).is_absolute() else Path(c["ref"])
+    return d / "img" / f"char_{cid}_{h(c.get('look', ''), style(plan))}.png"
+
+
+def img_path(d, plan, s):
+    if s.get("file"):
+        return d / s["file"]
+    refs = [char_path(d, plan, c).name for c in cast_of(s) if c in characters(plan)]
+    ref = (img_path(d, plan, plan["scenes"][s["ref"]]).name,) if isinstance(s.get("ref"), int) else ()
+    return d / "img" / f"{h(s.get('prompt', ''), style(plan), S(plan)['aspect'], S(plan)['image_model'], *refs, *ref)}.jpg"
+
+
+def clip_path(d, plan, s):
+    vm, vr = S(plan)["video_model"], S(plan)["video_res"]
+    cam = s.get("camera", "")
+    if s["show"] == "t2v":
+        return d / "clips" / f"t2v_{h(s['prompt'], s.get('action', ''), cam, style(plan), vm, vr, S(plan)['aspect'])}.mp4"
+    if s["show"] == "talk":
+        return d / "clips" / f"talk_{h(img_path(d, plan, s).name, s['say'], S(plan)['talk_model'], *voice_of(plan, s))}.mp4"
+    return d / "clips" / f"{h(img_path(d, plan, s).name, s.get('action', ''), cam, vm, vr)}.mp4"
+
+
+# ---------- footage (real, licensed): see sources.py for search; this cuts what the plan names ----------
+def sec(t) -> float:
+    return sum(float(x) * 60 ** i for i, x in enumerate(reversed(str(t).split(":"))))
+
+
+def parts(spec):
+    return spec if isinstance(spec, list) else [spec]
+
+
+def shots(f, thresh=0.3):
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(f), "-vf", f"select='gt(scene,{thresh})',showinfo", "-an", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    return [float(t) for t in re.findall(r"pts_time:([\d.]+)", r.stderr)]
+
+
+def footage(d, plan, spec, x=0.5):
+    """A footage spec → a muted clip cropped to the plan's frame (x: where to crop a wide source for a tall frame, 0-1).
+    A string is a file in the video folder; a dict {"yt": id|URL | "url": direct file, "from", "to", "licence"?, "crop"?} or a
+    list of them is fetched section by section (yt-dlp / ffmpeg over HTTP) and cached in footage/."""
+    W, H = frame(plan)
+    if isinstance(spec, str):
+        src = d / spec
+        f = d / "footage" / f"file_{h(spec, W, H, x, src.stat().st_mtime if src.exists() else 0)}.mp4"
+        if not f.exists():
+            f.parent.mkdir(exist_ok=True)
+            ff("-i", src, "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:(iw-{W})*{x}:(ih-{H})/2,fps={fps(plan)},setsar=1",
+               "-an", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", f)
+        return f
+    f = d / "footage" / f"src_{h(json.dumps(spec, sort_keys=True), W, H, x)}.mp4"
+    if f.exists():
+        return f
+    f.parent.mkdir(exist_ok=True)
+    vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:(iw-{W})*{x}:(ih-{H})/2,fps={fps(plan)},setsar=1"
+    done = []
+    for k, c in enumerate(parts(spec)):
+        a, b, part = sec(c.get("from", 0)), sec(c["to"]), f.with_name(f"{f.stem}_{k}n.mp4")
+        enc = ["-vf", "scale=iw*sar:ih,setsar=1," + (f"crop={c['crop']}," if c.get("crop") else "") + vf,
+               "-an", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", str(part)]
+        if c.get("url"):  # a direct file (Commons, archive.org): ffmpeg reads only the section over HTTP
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-user_agent", api.UA, "-ss", str(a), "-to", str(b), "-i", c["url"], *enc], check=True)
+        else:
+            for old in f.parent.glob(f"{f.stem}_{k}.*"):
+                old.unlink()
+            url = c["yt"] if "/" in c["yt"] else f"https://www.youtube.com/watch?v={c['yt']}"
+            for attempt in range(3):
+                if subprocess.run(["yt-dlp", "-q", "--no-warnings", "-f", "bv*[height<=1080]/b[height<=1080]/b", "--force-keyframes-at-cuts",
+                                   "--download-sections", f"*{a}-{b}", "-o", str(f.parent / f"{f.stem}_{k}.%(ext)s"), url]).returncode == 0:
+                    break
+                time.sleep(5 * (attempt + 1))
+            else:
+                raise SystemExit(f"yt-dlp couldn't fetch {url} {a}-{b}s")
+            raw = next(f.parent.glob(f"{f.stem}_{k}.*"))
+            ff("-i", raw, *enc)
+            raw.unlink()
+        for t in (t for t in shots(part) if t < 0.4 or t > b - a - 0.4):
+            print(f"  ! {c.get('yt') or c['url'][-40:]} {a}-{b}s: shot change {t:.2f}s in; move '{'from' if t < 0.4 else 'to'}' past it")
+        done.append(part)
+    lst = f.with_suffix(".txt")
+    lst.write_text("".join(f"file '{p.name}'\n" for p in done))
+    tmp = f.with_name("tmp_" + f.name)
+    ff("-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", tmp)
+    for p in [lst, *done]:
+        p.unlink()
+    tmp.rename(f)
+    return f
+
+
+def spec_errs(d, where, spec, yt_max):
+    if not spec:
+        return [f"{where}: needs 'src' (yt/url clips), 'file' or a 'query' to search"]
+    if isinstance(spec, str):
+        return [] if (d / spec).is_file() else [f"{where}: {spec} not found in the video folder"]
+    errs = []
+    for c in parts(spec):
+        lic, dur = c.get("licence", ""), sec(c.get("to", 0)) - sec(c.get("from", 0))
+        if not (c.get("yt") or c.get("url")) or dur <= 0:
+            errs.append(f"{where}: each clip needs 'yt' or 'url' and from < to")
+        elif c.get("url") and not lic:
+            errs.append(f"{where}: {c['url'][:60]} needs its 'licence' (Public domain, CC0, CC BY …)")
+        elif re.search(r"\b(NC|ND)\b", lic):
+            errs.append(f"{where}: licence '{lic}' not usable (NonCommercial / NoDerivatives)")
+        elif c.get("yt") and not lic and dur > yt_max:
+            errs.append(f"{where}: {dur:.1f}s of a standard-licence YouTube video: max {yt_max}s (credited), or use an openly licensed source")
+    return errs
+
+
+def spec_len(d, spec):
+    if isinstance(spec, str):
+        return probe(d / spec) if (d / spec).is_file() else 0
+    return sum(sec(c.get("to", 0)) - sec(c.get("from", 0)) for c in parts(spec))
+
+
+def fetch(d, plan):
+    """Download every footage clip the plan names and tile a frame of each into out/footage_*.jpg."""
+    todo = [(s.get("src") or s.get("file"), s.get("x", 0.5)) for s in plan["scenes"] if s.get("show") == "footage"]
+    todo = list({json.dumps(t, sort_keys=True): t for t in todo}.values())
+    if not todo:
+        return
+    files = pmap(lambda t: footage(d, plan, *t), todo, workers=3)
+    out, tmp = d / "out", d / "out" / "fframes"
+    tmp.mkdir(parents=True, exist_ok=True)
+    for old in tmp.glob("*.jpg"):
+        old.unlink()
+    for i, f in enumerate(files):
+        ff("-ss", f"{probe(f) / 2:.2f}", "-i", f, "-frames:v", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease", tmp / f"{i:03d}.jpg")
+    ff("-i", tmp / "%03d.jpg", "-vf", f"tile=4x{min(4, -(-len(files) // 4))}", "-q:v", "3", out / "footage_%02d.jpg")
+    print(f"footage ✓ {len(files)} clips, {sum(map(probe, files)):.0f}s → out/footage_*.jpg")
+
+
+# ---------- estimates and checks ----------
+def wpm(plan) -> float:
+    return 150 if "eleven" in S(plan)["tts_model"] else 160
+
+
+def est_secs(plan, s) -> float:
+    return s.get("secs") or len(spoken(s.get("say", "")).split()) / wpm(plan) * 60 * 1.1 + 0.3
+
+
+def estimate(plan) -> dict:
+    """$ by kind, before anything is spent (actuals land in cost.log)."""
+    st, sc = S(plan), plan["scenes"]
+    vm = api.model("video", st["video_model"])
+    usd_s = api.video_usd_s(vm, st["video_res"]) or 0.12
+    talk_s = api.video_usd_s(api.model("video", st["talk_model"]), "1080p") or 0.1
+    least = min([x for x in (vm.get("supported_durations") or [5]) if x > 0] or [5])
+    pic = len({img_path(Path("."), plan, s).name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo")})
+    img_usd = 0.06 if "gpt" in st["image_model"] else 0.03
+    clips = sum(max(least, est_secs(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v"))
+    talk = sum(max(2, est_secs(plan, s)) * talk_s for s in sc if is_lipsync(plan, s))
+    chars = sum(len(s.get("say", "")) for s in sc) + sum(len(c.get("say", "")) for c in plan.get("shorts", []))
+    out = {"images": (pic + len(characters(plan))) * img_usd, "clips": clips, "lipsync": talk,
+           "voice": chars * api.tts_usd_char(st["tts_model"]) + 0.01 * len(takes(plan)),
+           "sfx": 0.02 * sum(1 for s in sc if s.get("sfx")) if st.get("sfx") else 0, "thumbs": 0.1 * min(st.get("thumbs", 0), len(plan.get("thumbnails", [])))}
+    out["total"] = round(sum(out.values()), 2)
+    return {k: round(v, 2) for k, v in out.items()}
+
+
+def check(d, plan, online=True) -> bool:
+    """Validate the plan; print the mix, length, cost estimate and lint warnings. Errors make it fail."""
+    errs, warns, st, sc = [], [], S(plan), plan["scenes"]
+    cfg = config.load()
+    if not sc:
+        errs.append("plan has no scenes")
+    for i, s in enumerate(sc):
+        show = s.get("show")
+        E = lambda m, i=i: errs.append(f"scene {i}: {m}")
+        if show not in SHOWS:
+            E(f"show must be one of {', '.join(SHOWS)}")
+            continue
+        errs += [f"scene {i}: {show} needs '{k}'" for k in SHOWS[show] if not s.get(k)]
+        if not s.get("say") and not s.get("secs"):
+            E("needs 'say' (narration or dialogue) or 'secs' (a silent beat)")
+        if show in DRAWN and not (s.get("prompt") or s.get("file") or s.get("photo")):
+            E(f"{show} needs 'prompt' (or 'file' / 'photo')")
+        if s.get("file") and not (d / s["file"]).is_file():
+            E(f"file {s['file']} not found in the video folder")
+        if show == "footage" and not (s.get("src") or s.get("file") or s.get("query")):
+            E("footage needs 'src', 'file' or 'query'")
+        if show == "footage" and (s.get("src") or s.get("file")):
+            errs += spec_errs(d, f"scene {i}", s.get("src") or s.get("file"), cfg["yt_max_secs"])
+        if show == "footage" and not s.get("credit") and not s.get("query"):
+            E("footage needs a 'credit' (who made it, and the licence)")
+        sp = s.get("speaker")
+        if sp and sp != "narrator" and sp not in characters(plan) and sp not in {c["id"] for c in (plan.get("dice") or {}).get("cast", [])}:
+            E(f"speaker '{sp}' is not 'narrator' or a character")
+        for c in cast_of(s):
+            if c not in characters(plan):
+                E(f"cast '{c}' is not in plan.characters")
+        if show == "talk" and not (sp and sp in characters(plan)):
+            E("talk needs 'speaker' = a character id (who is on screen talking)")
+        if s.get("camera") and s["camera"] not in CAMERAS:
+            warns.append(f"scene {i}: camera '{s['camera']}' unknown (one of {', '.join(CAMERAS)}): used as written in the clip prompt")
+        if isinstance(s.get("ref"), int) and not (0 <= s["ref"] < len(sc) and sc[s["ref"]].get("prompt")):
+            E("'ref' must be the index of a scene with a generated still")
+        if show == "chart":
+            c = s["chart"]
+            if len(c.get("labels", [])) != len(c.get("values", [])) or not c.get("values"):
+                E("chart needs labels and values of the same length")
+            if not (s.get("source") or c.get("source")):
+                warns.append(f"scene {i}: chart without a 'source'")
+        if show == "stat" and not s.get("source"):
+            warns.append(f"scene {i}: stat without a 'source'")
+        n = len(spoken(s.get("say", "")).split())
+        if show in ("video", "t2v") and n > 40:
+            warns.append(f"scene {i}: {n} words over one AI clip (~{n / wpm(plan) * 60:.0f} s): split it so the picture changes")
+    for cid, c in characters(plan).items():
+        if not (c.get("look") or c.get("ref")):
+            errs.append(f"character '{cid}' needs a 'look' (or a 'ref' image)")
+    for k in ("title", "style"):
+        if not plan.get(k):
+            errs.append(f"plan missing '{k}'")
+    if st.get("chapters") and sc and not sc[0].get("chapter"):
+        warns.append("long video: scene 0 should start a chapter (YouTube needs chapter 0:00)")
+    # length, mix, rhythm
+    secs = sum(est_secs(plan, s) for s in sc)
+    lo, hi = st["length"] * 0.75, st["length"] * 1.3
+    if not lo <= secs <= hi:
+        warns.append(f"~{secs:.0f} s of video for a {st['length']} s target: {'add' if secs < lo else 'cut'} narration")
+    moving = sum(1 for s in sc if s.get("show") in MOVING) / max(len(sc), 1)
+    avg = secs / max(len(sc), 1)
+    if avg > (6 if st["aspect"] in ("9:16", "4:5") else 9):
+        warns.append(f"scenes average {avg:.1f} s: cut more often so the picture keeps changing")
+    if sc and sc[0].get("show") not in MOVING + ("card", "title"):
+        warns.append("scene 0 is a still: open on motion (video, t2v, footage) so the first second moves")
+    # script lints
+    meta = json.dumps({k: v for k, v in plan.items() if k not in ("scenes", "dice", "settings")})
+    for pat in BANNED:
+        hits = [i for i, s in enumerate(sc) if re.search(rf"\b{pat}", s.get("say", ""), re.I)]
+        if hits or re.search(rf"\b{pat}", meta, re.I):
+            warns.append(f"cliché '{pat}'" + (f" in scene {', '.join(map(str, hits))}" if hits else " in the title/description"))
+    warns += speech_lint(plan)
+    est = estimate(plan)
+    print(f"{plan.get('title', '?')}  [{st['format']} {st['aspect']} {st['res']}p · {st['mode']}]")
+    print(f"  {len(sc)} scenes · ~{secs:.0f} s · moving {moving:.0%} (aim {st['moving']:.0%}) · avg {avg:.1f} s/scene · "
+          f"{len(takes(plan))} voice takes · {len(characters(plan))} characters")
+    print(f"  est. cost ${est['total']:.2f} (" + ", ".join(f"{k} ${v:.2f}" for k, v in est.items() if k != "total" and v) + f") · budget ${st['max_cost']:.2f}"
+          f" · spent so far ${api.spent(d):.2f}")
+    if est["total"] > st["max_cost"]:
+        errs.append(f"estimated ${est['total']:.2f} > max_cost ${st['max_cost']:.2f}: turn some video/t2v/talk scenes into images, shorten, or raise --max-cost")
+    if online:
+        try:
+            left, cap = api.balance()
+            print(f"  OpenRouter balance ${left:.2f}" + (f" · key cap ${cap:.2f} left" if cap is not None else ""))
+            if left < est["total"]:
+                errs.append(f"OpenRouter balance ${left:.2f} < est. cost: top up at openrouter.ai/settings/credits")
+        except Exception as e:
+            print(f"  ! couldn't read the OpenRouter balance: {str(e)[:120]}")
+    for w in warns:
+        print("  !", w)
+    for e in errs:
+        print("  ✗", e)
+    return not errs
+
+
+def speech_lint(plan) -> list:
+    """TTS hazards in the script (warnings): long sentences, stress discipline, bare acronyms, symbols, oversized takes."""
+    out, pron, v3 = [], plan.get("pron") or {}, "eleven" in S(plan)["tts_model"]
+    for n, take in enumerate(takes(plan), 1):
+        raw = " ".join(s["say"] for s in take)
+        where = f"speech: take {n} ('{spoken(raw)[:28]}…')"
+        sents = [x for x in re.split(r"(?<=[.!?])\s+", re.sub(r"\.\.\.|…", ",", raw).strip()) if x]
+        out += [f"{where}: {len(spoken(x).split())}-word sentence, split it" for x in sents if len(spoken(x).split()) > 28]
+        if v3:
+            out += [f"{where}: {len(re.findall(r'[*]([^*]+)[*]', x))} *stress* marks in one sentence, keep one" for x in sents if len(re.findall(r"\*([^*]+)\*", x)) > 1]
+        bare = re.sub(r"\*[^*]+\*|\[[^\]]*\]", "", raw)
+        acr = sorted(a for a in set(re.findall(r"\b[A-Z]{2,}\b", bare)) if a not in pron and len(a) <= 5)
+        if acr:
+            out.append(f"{where}: acronyms {', '.join(acr)}: add plan 'pron' (e.g. {{\"{acr[0]}\": \"{' '.join(acr[0])}\"}}) if they're read letter by letter")
+        bad = sorted(set(re.findall(r"\b(?:vs|etc)\.|[&/@#]", bare)))
+        if bad:
+            out.append(f"{where}: {bad} read badly aloud: write them out")
+        if len(raw) > 3000:
+            out.append(f"{where}: {len(raw)} characters: long takes drift, start a new chapter")
+    return out
+
+
+# ---------- voice ----------
+def cuts(says, words, fps_=30):
+    """Scene boundaries (s, on the frame grid) inside one take: each cut lands in the pause before the scene's first word."""
+    script = [(k, t) for k, s in enumerate(says) for t in map(tok, spoken(s).split()) if t]
+    words = [w for w in words if tok(w["word"])]
+    if len(says) < 2 or not words:
+        return [], 1.0
+    sm = difflib.SequenceMatcher(None, [t for _, t in script], [tok(w["word"]) for w in words], autojunk=False)
+    pos = {a + i: b + i for a, b, n in sm.get_matching_blocks() for i in range(n)}
+    out, j0 = [], 0
+    for k in range(1, len(says)):
+        first = next((i for i, (kk, _) in enumerate(script) if kk == k), len(script))
+        m = min((i for i in pos if i >= first), default=None)
+        j = max(j0 + 1, min(len(words) - 1, pos[m] - (m - first) if m is not None else len(words) - 1))
+        j = min(j, len(words) - 1)
+        a, b = words[j - 1]["end"], words[j]["start"]
+        t = round((a + b) / 2 * fps_) / fps_
+        if b - a >= 1 / fps_:
+            t = min(max(t, a), b)
+        out.append(max(t, (out[-1] if out else 0) + 1 / fps_))
+        j0 = j
+    return out, sm.ratio()
+
+
+def transcribe(d, f, what):
+    r = api.call("/audio/transcriptions", {"model": SCRIBE, "response_format": "verbose_json", "timestamp_granularities[]": "word"}, files={"file": f})
+    api.log_cost(d, f"scribe {what}", (r.get("usage") or {}).get("cost", probe(f) / 3600 * 0.4))
+    return r.get("words", [])
+
+
+def tts(d, plan, take):
+    """One TTS take + its word timestamps, cached → (mp3, words)."""
+    model, name, delivery = voice_of(plan, take[0])
+    tid = take_id(plan, take)
+    mp3, js = d / "audio" / f"{tid}.mp3", d / "audio" / f"{tid}.json"
+    if not mp3.exists():
+        text = apply_pron(plan, " ".join(s["say"] for s in take))
+        text = re.sub(r"\*([^*]+)\*", (lambda m: m[1].upper()) if "eleven-v" in model else (lambda m: m[1]), text)  # *stress*: v3 leans on capitals
+        if not re.search(r"eleven-v[34]|fish-audio", model):  # only these perform [audio tags]; the rest would read them out
+            text = re.sub(r"\s*\[[^\]]*\]\s*", " ", text).strip()
+        est = len(text) * api.tts_usd_char(model)
+        api.guard(d, S(plan)["max_cost"], est, f"voice take {tid}")
+        body = {"model": model, "input": text, "response_format": "mp3", "voice": name}
+        if delivery and "eleven" not in model:
+            body["instructions"] = f"Deliver it {delivery}."
+        save(mp3, api.call("/audio/speech", body, raw=True))
+        api.log_cost(d, f"tts {tid}", est)
+        tmp = mp3.with_name("tmp_" + mp3.name)  # engines differ by ~7 dB: every take leaves at one loudness
+        ff("-i", mp3, "-af", "loudnorm=I=-20:TP=-2", "-ar", "44100", "-b:a", "192k", tmp)
+        tmp.rename(mp3)
+    if not js.exists():
+        save(js, json.dumps(transcribe(d, mp3, tid)).encode())
+    return mp3, unpron(plan, json.loads(js.read_text()))
+
+
+def silences(f):
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(f), "-af", "silencedetect=noise=-38dB:d=0.12", "-f", "null", "-"], capture_output=True, text=True)
+    a, b = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)], [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
+    return [(max(0.0, x), b[i] if i < len(b) else probe(f)) for i, x in enumerate(a)]
+
+
+def shape(mp3, words, tid):
+    """Voice polish: each pause after punctuation cut down to PAUSE (from the middle of its measured silence), head and tail
+    trimmed. → (pieces to keep, words remapped onto the shaped audio)."""
+    dur, sil = probe(mp3), silences(mp3)
+    ws = [w for w in words if w.get("type", "word") == "word" and w["word"].strip()]
+    if not ws:
+        return [(0.0, dur)], words
+    head = max(0.0, min(ws[0]["start"] - 0.08, next((y for x, y in sil if x < 0.05), 0.0) - 0.02))
+    last = ws[-1]["end"]
+    tail = min(dur, max(last, next((x for x, y in sil if x >= last - 0.15), dur)) + 0.25)
+    cut = [(0.0, head)]
+    for a, b in zip(ws, ws[1:]):
+        wa = a["word"].strip().rstrip("\"')]").replace("—", ",")
+        if not wa or wa[-1] not in PAUSE:
+            continue
+        lo, hi = a["end"] - 0.15, b["start"] + 0.15
+        s0, s1 = max(((max(x, lo), min(y, hi)) for x, y in sil if x < hi and y > lo), key=lambda z: z[1] - z[0], default=(0, 0))
+        target = PAUSE[wa[-1]] + (int(h(tid, wa, a["start"]), 16) / 16 ** 12 - 0.5) * 0.16
+        if s1 - s0 - target > 0.08 and s0 >= cut[-1][1]:
+            m, half = (s0 + s1) / 2, (s1 - s0 - target) / 2
+            cut.append((m - half, m + half))
+    keep = [(e, s) for (_, e), (s, _) in zip(cut, cut[1:] + [(tail, 0)]) if s > e]
+    gone = lambda t: sum(min(e, t) - s for s, e in cut if t > s)
+    return keep, [w | {"start": round(w["start"] - gone(w["start"]), 3), "end": round(w["end"] - gone(w["end"]), 3)} for w in words]
+
+
+def polish_take(mp3, keep, out):
+    n = len(keep)
+    g = f"[0:a]asplit={n}" + "".join(f"[s{i}]" for i in range(n)) + ";" \
+        + "".join(f"[s{i}]atrim={a:.4f}:{b:.4f},asetpts=PTS-STARTPTS[a{i}];" for i, (a, b) in enumerate(keep)) \
+        + "".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,aresample=44100,{TONE}"
+    ff("-i", mp3, "-filter_complex", g, "-ac", "1", "-c:a", "pcm_s16le", out)
+
+
+def take_words(d, plan, take):
+    tid = take_id(plan, take)
+    f = d / "audio" / (f"{tid}.v{POLISH_V}.json" if polish(plan) else f"{tid}.json")
+    return unpron(plan, json.loads(f.read_text())) if f.exists() else None
+
+
+def voice(d, plan):
+    def one(take):
+        tid = take_id(plan, take)
+        mp3, words = tts(d, plan, take)
+        src = mp3
+        if polish(plan):
+            wj, wav = d / "audio" / f"{tid}.v{POLISH_V}.json", d / "audio" / f"{tid}.v{POLISH_V}.wav"
+            if not wj.exists() or not all(audio_path(d, plan, s).exists() for s in take):
+                keep, words = shape(mp3, json.loads((d / "audio" / f"{tid}.json").read_text()), tid)
+                polish_take(mp3, keep, wav)
+                save(wj, json.dumps(words).encode())
+                words = unpron(plan, words)
+            src = wav
+        bounds, ratio = cuts([s["say"] for s in take], words, fps(plan))
+        if ratio < 0.85:
+            print(f"  ! take {tid} ('{take[0]['say'][:40]}…'): transcript matches the script only {ratio:.0%}, listen to it")
+        for k, (a, b) in enumerate(zip([0.0] + bounds, bounds + [None])):
+            f = audio_path(d, plan, take[k])
+            if not f.exists():
+                ff("-i", src, "-ss", f"{a:.4f}", *(["-to", f"{b:.4f}"] if b else []), "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", f)
+        if src != mp3:
+            src.unlink(missing_ok=True)
+    ts = takes(plan)
+    pmap(one, ts)
+    print(f"voice ✓ {len(ts)} takes, {sum(map(len, ts))} lines")
+
+
+# ---------- pictures ----------
+IMAGE_ASPECTS = ("16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9")
+
+
+def near_aspect(aspect):
+    a, b = (int(x) for x in aspect.split(":"))
+    return min(IMAGE_ASPECTS, key=lambda x: abs(int(x.split(":")[0]) / int(x.split(":")[1]) - a / b))
+
+
+def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
+    """One still → f (cached; the raw download is kept until converted, so a failed conversion never bills twice)."""
+    if f.exists():
+        return
+    st = S(plan)
+    model, aspect = model or st["image_model"], aspect or near_aspect(st["aspect"])
+    raw = d / "img" / (f.name + ".raw")
+    if not raw.exists():
+        body = {"model": model, "prompt": prompt, "resolution": st.get("image_res", "2K"), "aspect_ratio": aspect}
+        if refs:
+            body["input_references"] = [{"type": "image_url", "image_url": {"url": api.data_url(r, "image/png")}} for r in refs]
+        api.guard(d, st["max_cost"], 0.06, f"image {f.name}")
+        try:
+            try:
+                r = api.call("/images", body, tries=3)
+            except RuntimeError as e:  # "resolution: not supported. Accepted: 2K, 4K": ask again at what it takes
+                ok = re.search(r"resolution[^.]*not supported\. Accepted: ([\w ,]+)", str(e))
+                if not ok:
+                    raise
+                r = api.call("/images", body | {"resolution": ok[1].split(",")[0].strip()}, tries=3)
+        except RuntimeError as e:
+            if model != IMAGE_FALLBACK and not config.denied(IMAGE_FALLBACK):
+                print(f"  {model} failed ({str(e)[:80]}), falling back to {IMAGE_FALLBACK}")
+                return gen(d, plan, prompt, f, IMAGE_FALLBACK, aspect, refs, vf)
+            raise
+        api.log_cost(d, f"image {f.name}", (r.get("usage") or {}).get("cost", 0.05))
+        save(raw, base64.b64decode(r["data"][0]["b64_json"]))
+    W, H = out_size(plan)
+    tmp = f.with_name("tmp_" + f.name)
+    ff("-i", raw, "-vf", vf or f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}", *(["-q:v", "2"] if f.suffix == ".jpg" else []), tmp)
+    tmp.rename(f)
+    raw.unlink()
+
+
+def image_prompt(plan, s):
+    who = [characters(plan)[c] for c in cast_of(s) if c in characters(plan)]
+    same = ("The same " + ("people" if len(who) > 1 else "person") + " as in the reference image" + ("s" if len(who) > 1 else "")
+            + ": identical face, hair, clothing and build (" + "; ".join(f"{c.get('name', '')}: {c.get('look', '')}" for c in who) + "). ") if who else ""
+    frame_words = {"9:16": "Vertical 9:16 frame.", "4:5": "Vertical 4:5 frame.", "1:1": "Square frame."}.get(S(plan)["aspect"], "Cinematic wide frame.")
+    cam = f" {CAMERAS.get(s['camera'], s['camera'])}." if s.get("camera") in ("close-up", "wide", "over-the-shoulder", "medium shot", "medium two-shot", "aerial") else ""
+    return f"{same}{s['prompt']}.{cam} {style(plan)}. {frame_words}{NO_TEXT}"
+
+
+def images(d, plan):
+    from . import sources
+    for s in plan["scenes"]:  # 'photo': a real, openly licensed photo found by search instead of a generated still
+        if s.get("photo") and not s.get("file") and s.get("show") in DRAWN:
+            sources.auto_photo(d, plan, s)
+    chars = characters(plan)
+    W, H = out_size(plan)
+    todo_c = [c for c in chars if not chars[c].get("ref")]
+    pmap(lambda c: gen(d, plan, f"Character reference portrait: {chars[c]['look']}. Head and shoulders, facing the camera, neutral expression, even soft light, "
+                                f"plain mid-grey background. {style(plan)}.{NO_TEXT}", char_path(d, plan, c), aspect="1:1", vf="scale=1024:1024"), todo_c)
+    stills = list({img_path(d, plan, s): s for s in plan["scenes"] if s.get("show") in DRAWN and not s.get("file")}.values())
+    one = lambda s: gen(d, plan, image_prompt(plan, s), img_path(d, plan, s),
+                        refs=[char_path(d, plan, c) for c in cast_of(s) if c in chars] + ([img_path(d, plan, plan["scenes"][s["ref"]])] if isinstance(s.get("ref"), int) else []))
+    pmap(one, [s for s in stills if not isinstance(s.get("ref"), int)])
+    pmap(one, [s for s in stills if isinstance(s.get("ref"), int)])  # drawn after the still they follow, so the subject stays the same
+    f = [img_path(d, plan, s) for s in plan["scenes"] if s.get("show") in DRAWN] + [char_path(d, plan, c) for c in chars]
+    if f:  # QA strip of every still in scene order, before any clip money is spent
+        (d / "out").mkdir(exist_ok=True)
+        f = list(dict.fromkeys(f))[:24]
+        th = 270
+        ff(*sum((["-i", x] for x in f), []), "-filter_complex",
+           "".join(f"[{i}]scale=-2:{th},setsar=1[v{i}];" for i in range(len(f))) + "".join(f"[v{i}]" for i in range(len(f))) + f"hstack={len(f)}"
+           if len(f) > 1 else f"[0]scale=-2:{th}", d / "out" / "stills.jpg")
+    print(f"images ✓ {len(stills)} stills, {len(chars)} characters → out/stills.jpg")
+
+
+def scene_secs(d, plan, s):
+    a = audio_path(d, plan, s)
+    return max(probe(a), s.get("secs", 0)) if a and a.exists() else s.get("secs") or est_secs(plan, s)
+
+
+def lipsync(d, plan, s, f):
+    """A talking character: its still lip-synced. With an audio-driven model (HeyGen Avatar 6) it mouths our own voice track;
+    otherwise (Avatar IV) it speaks the line in a HeyGen voice."""
+    st = S(plan)
+    m, img = st["talk_model"], img_path(d, plan, s)
+    aspect = "9:16" if st["aspect"] in ("9:16", "4:5") else "1:1" if st["aspect"] == "1:1" else "16:9"
+    usd_s = api.video_usd_s(api.model("video", m), "1080p") or 0.1
+    if m in TALK_AUDIO:
+        wav = audio_path(d, plan, s)
+        est = max(2, probe(wav)) * usd_s
+        ref = {"type": "image_url", "image_url": {"url": api.data_url(img, "image/jpeg")}}
+        ok = config.cache() / "talk_audio_format.txt"  # which audio reference shape the endpoint took last time
+        shapes = {"audio_url": {"type": "audio_url", "audio_url": {"url": api.data_url(wav, "audio/wav")}},
+                  "input_audio": {"type": "input_audio", "input_audio": {"data": base64.b64encode(wav.read_bytes()).decode(), "format": "wav"}}}
+        order = sorted(shapes, key=lambda k: k != (ok.read_text().strip() if ok.exists() else "audio_url"))
+        last = None
+        for k in order:
+            try:
+                api.video_job(d, {"model": m, "resolution": "1080p", "prompt": spoken(s["say"]), "input_references": [ref, shapes[k]]}, f, est, st["max_cost"])
+                ok.parent.mkdir(parents=True, exist_ok=True)
+                ok.write_text(k)
+                return
+            except RuntimeError as e:
+                last = e
+                if "HTTP 400" not in str(e):
+                    raise
+        raise last
+    est = est_secs(plan, s) * usd_s
+    c = characters(plan).get(s.get("speaker"), {})
+    voices = {"male": "6be73833ef9a4eb0aeee399b8fe9d62b"}
+    api.video_job(d, {"model": m, "aspect_ratio": aspect, "resolution": "720p", "prompt": spoken(s["say"]),
+                      "input_references": [{"type": "image_url", "image_url": {"url": api.data_url(img, "image/jpeg")}}],
+                      "provider": {"options": {"heygen": {"voice_id": c.get("heygen_voice") or voices["male"]}}}}, f, est, st["max_cost"])
+    save(f.with_suffix(".json"), json.dumps(transcribe(d, f, f.stem)).encode())
+
+
+def clips(d, plan):
+    st = S(plan)
+    todo = [s for s in plan["scenes"] if s.get("show") in ("video", "t2v") or is_lipsync(plan, s)]
+    if not todo:
+        return
+    todo = list({clip_path(d, plan, s): s for s in sorted(todo, key=lambda s: scene_secs(d, plan, s))}.values())
+    caps = api.model("video", st["video_model"])
+    usd_s = api.video_usd_s(caps, st["video_res"]) or 0.12
+    aspect = st["aspect"] if st["aspect"] in (caps.get("supported_aspect_ratios") or [st["aspect"]]) else near_aspect(st["aspect"])
+    if aspect not in (caps.get("supported_aspect_ratios") or [aspect]):
+        aspect = "9:16" if st["aspect"] in ("9:16", "4:5", "3:4") else "16:9"
+
+    def one(s):
+        f = clip_path(d, plan, s)
+        if f.exists():
+            return
+        if s["show"] == "talk":
+            try:
+                return lipsync(d, plan, s, f)
+            except RuntimeError as e:  # OpenRouter reserves a worst-case cost per avatar job; below it, the portrait speaks instead
+                if "weight_exceeds_budget" not in str(e) or not talk_own_voice(plan):
+                    raise
+                print(f"  ! lip-sync refused by OpenRouter (it reserves its maximum cost up front; add credit to use it): "
+                      f"'{s['say'][:30]}…' plays as the animated portrait")
+                return
+        need = scene_secs(d, plan, s) + GAP
+        durs = [x for x in (caps.get("supported_durations") or [5]) if x > 0]
+        dur = min([x for x in durs if x >= need] or [max(durs)])
+        res = st["video_res"] if st["video_res"] in (caps.get("supported_resolutions") or [st["video_res"]]) else (caps.get("supported_resolutions") or ["720p"])[0]
+        cam = CAMERAS.get(s.get("camera", ""), s.get("camera", ""))
+        prompt = ". ".join(x for x in ((s["prompt"] if s["show"] == "t2v" else ""), s.get("action", ""), cam and f"Camera: {cam}", style(plan)) if x)
+        body = {"model": st["video_model"], "resolution": res, "aspect_ratio": aspect, "duration": dur, "prompt": prompt}
+        if caps.get("generate_audio") is not None:
+            body["generate_audio"] = bool(s.get("sound"))
+        if s["show"] == "video":
+            W, H = frame(plan)
+            img = subprocess.run(["ffmpeg", "-v", "error", "-i", str(img_path(d, plan, s)), "-vf", f"scale={min(W, 1920)}:-2", "-q:v", "3", "-f", "mjpeg", "-"],
+                                 capture_output=True, check=True).stdout
+            body["frame_images"] = [{"type": "image_url", "frame_type": "first_frame", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(img).decode()}}]
+        elif cast_of(s):  # text-to-video with a recurring character: the reference keeps the face
+            body["input_references"] = [{"type": "image_url", "image_url": {"url": api.data_url(char_path(d, plan, c), "image/png")}} for c in cast_of(s) if c in characters(plan)]
+        api.video_job(d, body, f, dur * usd_s, st["max_cost"])
+    pmap(one, todo, workers=2)  # OpenRouter reserves credit per in-flight video job
+    (d / "out").mkdir(exist_ok=True)
+    for i, s in enumerate(plan["scenes"]):  # QA: 4 frames across each clip
+        f = clip_path(d, plan, s) if s.get("show") in ("video", "t2v", "talk") else None
+        if f and f.exists():
+            ff("-i", f, "-vf", f"fps=4/{probe(f):.3f},scale=240:-2,tile=4x1", "-frames:v", "1", d / "out" / f"clip_{i:02d}.jpg")
+    print(f"clips ✓ {len(todo)} → out/clip_<scene>.jpg")
+
+
+# ---------- sound ----------
+SYNTH = {  # name: (lavfi source, filters): transition cues made locally, no API
+    "whoosh": ("anoisesrc=d=0.6:c=pink:r=44100:a=0.8", "highpass=f=400,lowpass=f=6000,afade=t=in:d=0.22:curve=qsin,afade=t=out:st=0.22:d=0.38:curve=exp,aecho=0.6:0.5:40:0.25,volume=17dB,alimiter=limit=0.7"),
+    "thud": ("aevalsrc='0.9*sin(2*PI*(62*t-40*t*t))*exp(-t*7)+0.25*sin(2*PI*124*t)*exp(-t*12)':d=0.7:s=44100", "lowpass=f=300,afade=t=in:d=0.004,volume=-3dB"),
+    "riser": ("aevalsrc='0.5*sin(2*PI*(160*t+300*t*t))*(t/0.9)^2':d=0.9:s=44100", "afade=t=out:st=0.84:d=0.06,volume=4dB"),
+}
+
+
+def sfx(d, plan):
+    """Synthetic transition cues always (fx on); generated effects for scenes with an 'sfx' prompt when settings.sfx is on."""
+    (d / "sfx").mkdir(parents=True, exist_ok=True)
+    for name, (src, af) in SYNTH.items():
+        f = d / "sfx" / f"{name}.wav"
+        if not f.exists():
+            ff("-f", "lavfi", "-i", src, "-af", af, "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", f)
+    if not S(plan).get("sfx"):
+        return
+    todo = [s["sfx"] for s in plan["scenes"] if s.get("sfx") and not (d / "sfx" / f"{h(s['sfx'])}.mp3").exists()]
+
+    def one(p):
+        api.guard(d, S(plan)["max_cost"], 0.02, "sfx")
+        save(d / "sfx" / f"{h(p)}.mp3", api.call("/audio/speech", {"model": SFX_MODEL, "response_format": "mp3", "input": p + " No voices, no music."}, raw=True))
+        api.log_cost(d, f"sfx {h(p)}", 0.02)
+    pmap(one, list(dict.fromkeys(todo)))
+    print(f"sfx ✓ {len(todo)} new")
+
+
+MODES = {"major": [0, 2, 4, 5, 7, 9, 11], "minor": [0, 2, 3, 5, 7, 8, 10], "harmonic minor": [0, 2, 3, 5, 7, 8, 11], "dorian": [0, 2, 3, 5, 7, 9, 10],
+         "phrygian": [0, 1, 3, 5, 7, 8, 10], "lydian": [0, 2, 4, 6, 7, 9, 11], "mixolydian": [0, 2, 4, 5, 7, 9, 10]}
+INSTRUMENTS = {"harpsichord": (0.996, 0, 0.35, 7500), "harp": (0.998, 0, 0, 3800), "music box": (0.993, 2, 0, 9000),
+               "pizzicato": (0.982, 0, 0.15, 5000), "banjo": (0.99, 1, 0.5, 9000), "bass": (0.997, -1, 0, 2200), "pad": (0.9995, 0, 0.5, 2600)}
+ROOMS = {"hall": "aecho=0.8:0.5:45|80:0.22|0.14", "cathedral": "aecho=0.8:0.7:140|290|430:0.45|0.3|0.2", "small room": "aecho=0.8:0.3:12:0.3", "dry": None}
+
+
+def tune(f, secs, seed, m=None):
+    """A piece composed on the spot (no API, no licence): Karplus-Strong plucks over a random 8-bar progression with a wandering
+    melody and a cadence every 8 bars, seeded by the video. m (the dice's music) sets instrument, mode, metre, tempo, tuning, room."""
+    import numpy as np
+    m = {"instrument": "pizzicato", "mode": "minor", "beats": 4, "bpm": 84, "detune": 0, "room": "hall"} | (m or {})
+    sr, rng = 44100, np.random.default_rng(int(seed, 16))
+    decay, octave, four, lowpass = INSTRUMENTS.get(m["instrument"], INSTRUMENTS["pizzicato"])
+    scale, beats, eighth = MODES.get(m["mode"], MODES["minor"]), m["beats"], 30 / m["bpm"]
+    tonic = 60 + 12 * octave + int(rng.choice([0, 2, 5, 7, -3]))
+    prog = [0, *rng.choice([1, 2, 3, 5], 5), 4, 0]
+    midi = lambda deg, o=0: tonic + 12 * (o + deg // 7) + scale[deg % 7]
+    out, plucks = np.zeros(int((secs + 3) * sr)), {}
+
+    def ks(p_midi, n):
+        p = max(2, round(sr / (440 * 2 ** ((p_midi - 69) / 12))))
+        y = np.empty(n + p + 1)
+        y[:p + 1] = rng.uniform(-1, 1, p + 1)
+        for k in range(p + 1, n + p + 1, p):
+            m_ = min(p, n + p + 1 - k)
+            y[k:k + m_] = decay * 0.5 * (y[k - p:k - p + m_] + y[k - p - 1:k - p - 1 + m_])
+        return y[1:n + 1]
+
+    def play(note, t, dur, gain):
+        if note not in plucks:
+            off = rng.normal(0, m["detune"]) if m["detune"] else 0
+            plucks[note] = ks(note + off, int(2.5 * sr)) + (four * ks(note + 12 + off, int(2.5 * sr)) if four else 0)
+        x, a, r = plucks[note], int((t + rng.normal(0, 0.006)) * sr), int(dur * sr)
+        n = min(len(x), r + int(0.25 * sr), len(out) - max(a, 0))
+        if n <= 0:
+            return
+        env = np.ones(n)
+        env[min(r, n):] = np.exp(-np.arange(n - min(r, n)) / (0.04 * sr))
+        out[max(a, 0):max(a, 0) + n] += gain * rng.uniform(0.9, 1.1) * x[:n] * env
+
+    def rhythm(n):
+        ps = []
+        while n:
+            ps.append(min(n, int(rng.choice([1, 1, 2, 2, 3]))))
+            n -= ps[-1]
+        return ps
+
+    deg, t, bar, per = 7, 0.0, 0, 2 * beats
+    while t < secs:
+        c = prog[bar % 8]
+        tones = {c % 7, (c + 2) % 7, (c + 4) % 7}
+        play(midi(c, -2), t, per * eighth, 0.5)
+        for b in range(1, beats):
+            for tone in sorted(tones - {c % 7}):
+                play(midi(tone, -1), t + 2 * b * eighth, 1.8 * eighth, 0.18)
+        at = t
+        for length in ([per] if bar % 8 == 7 else rhythm(per)):
+            if bar % 8 == 7:
+                deg = 7
+            elif at == t or length > 1:
+                aim = deg + rng.integers(-2, 3)
+                deg = min((x for x in range(4, 15) if x % 7 in tones), key=lambda x: abs(x - aim))
+            else:
+                deg = int(np.clip(deg + rng.choice([-1, 1]), 4, 14))
+            play(midi(deg), at, length * eighth * 0.95, 0.42)
+            at += length * eighth
+        t, bar = t + per * eighth, bar + 1
+    wav = f.with_name(f.stem + ".wav")
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((out / max(np.abs(out).max(), 1e-9) * 0.9 * 32767).astype("<i2").tobytes())
+    af = ",".join(x for x in (ROOMS.get(m["room"]), f"lowpass=f={lowpass}", "loudnorm=I=-16:TP=-1.5") if x)
+    ff("-i", wav, "-af", af, "-ar", "44100", "-b:a", "192k", f)
+    wav.unlink()
+
+
+def music(d, plan):
+    f = d / "music.mp3"
+    if f.exists():
+        return
+    want, cfg = S(plan).get("music", "auto"), config.load()
+    if want == "none":
+        return print("music ✓ none")
+    if want not in ("auto", None):
+        shutil.copy(Path(want).expanduser(), f)
+        return print(f"music ✓ {Path(want).name}")
+    lib = sorted(Path(cfg["music_dir"]).expanduser().glob("*.mp3")) if cfg.get("music_dir") else []
+    if lib:
+        src = lib[int(h(d.name), 16) % len(lib)]
+        shutil.copy(src, f)
+        return print(f"music ✓ {src.name} (your library)")
+    dm = (plan.get("dice") or {}).get("music", "unset")
+    if dm is None:
+        return print("music ✓ none (the dice said silence)")
+    secs = sum(est_secs(plan, s) for s in plan["scenes"]) + 25
+    tune(f, secs, h(d.name), dm if isinstance(dm, dict) else None)
+    print(f"music ✓ composed ({probe(f):.0f}s)")
+
+
+def thumbs(d, plan):
+    n = min(S(plan).get("thumbs", 0), len(plan.get("thumbnails", [])))
+    if not n:
+        return
+    out = d / "out"
+    out.mkdir(exist_ok=True)
+
+    def one(i):
+        full = out / f"thumb{i + 1}.full.jpg"
+        gen(d, plan, plan["thumbnails"][i] + " YouTube thumbnail, bold, high contrast, readable at small size.", full, aspect="16:9", vf="scale=1920:1080")
+        ff("-i", full, "-vf", "scale=1280:720", "-q:v", "2", out / f"thumb{i + 1}.jpg")
+    pmap(one, range(n))
+    print(f"thumbs ✓ {n}")
+
+
+# ---------- edit ----------
+PIC = ("footage", "image", "video", "t2v", "talk")
+
+
+def tx_kinds(scenes, enter="fade"):
+    """The transition into each scene: the scene's own wins; a chapter opener wipes; picture → picture inside a take cuts
+    (a whip after 3 cuts in a row); anything touching a graphic takes the theme's entrance."""
+    out, run = [], 0
+    for i, s in enumerate(scenes):
+        prev, own = scenes[i - 1] if i else {}, s.get("transition")
+        k = "cut" if not i else own or ("wipe" if s.get("chapter") else "cut" if s.get("show") in PIC and prev.get("show") in PIC else enter)
+        if k == "cut" and i and not own and run == 3:
+            k = "whip"
+        run = run + 1 if k == "cut" else 0
+        out.append(k)
+    return out
+
+
+def gain(f, start, dur):
+    """Brightness factor pulling each footage clip towards one luma, so cuts between sources don't jump."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(start), "-t", f"{dur:.2f}", "-i", str(f), "-an", "-vf",
+                        "fps=2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"], capture_output=True, text=True)
+    y = [float(v) for v in re.findall(r"YAVG=([\d.]+)", r.stdout)]
+    return round(max(0.88, min(1.25, (105 / max(sum(y) / len(y), 1)) ** 0.5)), 3) if y else 1.0
+
+
+def spoken_words(d, plan, scenes_props, idx):
+    """Every narrated word on the timeline as [start s, end s, word, speaker #] for the captions."""
+    at = {i: sc for i, sc in zip(idx, scenes_props)}
+    order = ["narrator"] + list(characters(plan))
+    out, F = [], fps(plan)
+    for take in takes(plan):
+        words = take_words(d, plan, take)
+        if not words:
+            continue
+        sp = take[0].get("speaker") or "narrator"
+        who = order.index(sp) if sp in order else 0
+        starts = [0.0] + cuts([s["say"] for s in take], words, F)[0]
+        for w in words:
+            if w.get("type", "word") != "word" or not w["word"].strip():
+                continue
+            k = max(i for i, b in enumerate(starts) if b <= w["start"] + 1e-6)
+            i = next((j for j, s in enumerate(plan["scenes"]) if s is take[k]), None)
+            if i not in at:
+                continue
+            sc = at[i]
+            shift = sc["from"] / F - starts[k]
+            if w["end"] + shift <= (sc["from"] + sc["frames"]) / F + 0.05:
+                out.append([round(w["start"] + shift, 3), round(w["end"] + shift, 3), w["word"].strip(), min(who, 3)])
+    for i in idx:  # HeyGen-voiced talk clips caption themselves
+        s = plan["scenes"][i]
+        f = clip_path(d, plan, s).with_suffix(".json") if is_lipsync(plan, s) and not talk_own_voice(plan) else None
+        if f and f.exists():
+            sc = at[i]
+            out += [[round(w["start"] + sc["from"] / F, 3), round(w["end"] + sc["from"] / F, 3), w["word"].strip(), 1]
+                    for w in json.loads(f.read_text()) if w.get("type", "word") == "word" and w["word"].strip()]
+    return sorted(out)
+
+
+def timeline(d, plan, only=None, aspect=None):
+    """→ (Remotion props, chapters, srt rows). only: scene indexes (a cut-down); aspect: render this aspect instead."""
+    F, st = fps(plan), S(plan)
+    idx = list(only if only is not None else range(len(plan["scenes"])))
+    view = dict(plan, settings=st | ({"aspect": aspect} if aspect else {}))
+    W, H = frame(view)
+    rel = lambda f: str(Path(f).relative_to(d))
+    t, scenes, chapters, srt = 0.0, [], [], []
+    chars = characters(plan)
+    for n, i in enumerate(idx):
+        s = plan["scenes"][i]
+        ap = audio_path(d, plan, s)
+        has_audio = ap is not None and ap.exists()
+        if has_audio:
+            dur = max(probe(ap), s.get("secs", 0))
+        elif s["show"] == "talk" and is_lipsync(plan, s) and clip_path(d, plan, s).exists():
+            dur = probe(clip_path(d, plan, s))
+        else:
+            dur = s.get("secs") or (est_secs(plan, s) if s.get("say") else 3)
+        nxt = plan["scenes"][idx[n + 1]] if n + 1 < len(idx) else {}
+        end_of_take = not nxt or nxt.get("chapter") or (voiced(plan, nxt) and voiced(plan, s) and voice_of(plan, nxt) != voice_of(plan, s)) or not voiced(plan, s)
+        slot = dur + (CHAPTER_GAP if nxt.get("chapter") else GAP if end_of_take else 0)
+        sc = {k: v for k, v in s.items() if k not in ("prompt", "action", "src", "query", "photo", "direction", "say", "cast", "sfx")}
+        sc |= {"audio": rel(ap) if has_audio else None, "from": round(t * F), "frames": round(slot * F)}
+        if s.get("speaker") in chars and s["show"] == "talk" and not s.get("lower"):
+            first = next(j for j, x in enumerate(plan["scenes"]) if x.get("speaker") == s["speaker"] and x["show"] == "talk")
+            if first == i:  # name the speaker the first time they appear
+                c = chars[s["speaker"]]
+                sc["lower"] = {"name": c.get("name", s["speaker"]), "role": c.get("role", "")}
+        if s["show"] in DRAWN:
+            sc["img"] = rel(img_path(d, plan, s))
+        lip = is_lipsync(plan, s) and clip_path(d, plan, s).exists()
+        if s["show"] in ("video", "t2v") or lip:
+            f = clip_path(d, plan, s)
+            sc["clip"] = rel(f)
+            sc["rate"] = 1.0 if s["show"] == "talk" else max(0.5, min(1.0, probe(f) / slot))
+            sc["sound"] = bool(s.get("sound")) or (s["show"] == "talk" and not talk_own_voice(plan))
+        if s["show"] == "footage":
+            f = footage(d, view, s.get("src") or s["file"], s.get("x", 0.5))
+            sc["file"], sc["rate"] = rel(f), min(1.0, (probe(f) - s.get("start", 0)) / slot)
+            if sc["rate"] < 0.7:  # too short for its line: loop it rather than crawl
+                looped = f.with_name(f"{f.stem}_loop{round(slot * 10)}.mp4")
+                if not looped.exists():
+                    ff("-stream_loop", "-1", "-i", f, "-t", f"{slot + s.get('start', 0) + 0.5:.2f}", "-c", "copy", looped)
+                f = looped
+                sc["file"], sc["rate"] = rel(f), 1.0
+            if st.get("fx", True):
+                sc["gain"] = gain(f, s.get("start", 0), min(slot, probe(f)))
+        if s["show"] == "talk" and not lip:
+            sc["show"] = "image"  # talk = still: the portrait, animated, under the line
+            sc.setdefault("camera", "push-in")
+        if s.get("chapter"):
+            chapters.append(f"{int(t // 60)}:{int(t % 60):02d} {s['chapter']}")
+        if s.get("sfx") and st.get("sfx") and (d / "sfx" / f"{h(s['sfx'])}.mp3").exists():
+            sc["sfxFile"] = f"sfx/{h(s['sfx'])}.mp3"
+        say = spoken(s.get("say", ""))
+        sentences = re.findall(r"[^.!?]+[.!?]*", say) or ([say] if say else [])
+        total, a = sum(map(len, sentences)) or 1, t
+        for sent in sentences:
+            b = a + dur * len(sent) / total
+            srt.append((a, b, sent.strip()))
+            a = b
+        scenes.append(sc)
+        t += slot
+    dice = plan.get("dice") or {}
+    theme = dict(dice.get("theme") or {})
+    brand = config.load().get("brand") or {}
+    end = 0 if st["aspect"] in ("9:16", "4:5") or only is not None else (4 if st.get("chapters") else 2.5)
+    total = round((t + end) * F)
+    if st.get("fx", True):
+        for sc, k in zip(scenes, tx_kinds(scenes, theme.get("enter", "fade"))):
+            sc["transition"] = k
+    props = {"width": W, "height": H, "fps": F, "total": total, "scenes": scenes, "music": "music.mp3" if (d / "music.mp3").exists() else None,
+             "theme": theme, "captions": dice.get("captions", st.get("captions", "karaoke")) if st.get("captions") != "none" else "none",
+             "fx": bool(st.get("fx", True)), "fxList": dice.get("fx", []), "title": plan.get("title", ""),
+             "endCard": {"frames": round(end * F), "text": brand.get("outro") or plan.get("outro") or "", "name": brand.get("name", "")} if end else None,
+             "watermark": brand.get("watermark")}
+    props["words"] = spoken_words(d, plan, scenes, idx)
+    return props, chapters, srt
+
+
+def remotion_dir() -> Path:
+    from . import setup
+    return setup.ensure_remotion()
+
+
+def remotion(d, props, out, scale, quality="final"):
+    pf = d / "props.json"
+    pf.write_text(json.dumps(props))
+    cmd = ["npx", "remotion", "render", "src/index.tsx", "Video", str(out), f"--props={pf}", f"--public-dir={d}", f"--scale={scale}",
+           "--codec=h264", "--audio-codec=aac", "--audio-bitrate=320k", "--log=error", "--concurrency=50%"]
+    cmd += ["--crf=16"] if quality == "final" else ["--crf=26"]
+    subprocess.run(cmd, cwd=remotion_dir(), check=True)
+
+
+def sheets(out, props, src):
+    tmp = out / "frames"
+    tmp.mkdir(exist_ok=True)
+    for old in [*out.glob("sheet_*.jpg"), *tmp.glob("*.jpg")]:
+        old.unlink()
+    F = props["fps"]
+    pmap(lambda isc: ff("-ss", f"{(isc[1]['from'] + isc[1]['frames'] / 2) / F:.2f}", "-i", src, "-frames:v", "1", "-vf", "scale=-2:360", tmp / f"{isc[0]:03d}.jpg"),
+         list(enumerate(props["scenes"])))
+    grid = "6x2" if props["height"] > props["width"] else "4x4"
+    ff("-i", tmp / "%03d.jpg", "-vf", f"tile={grid}", "-q:v", "3", out / "sheet_%02d.jpg")
+
+
+def preview(d, plan):
+    props = timeline(d, plan)[0]
+    out = d / "out"
+    out.mkdir(exist_ok=True)
+    remotion(d, props, out / "preview.mp4", 0.5, "draft")
+    sheets(out, props, out / "preview.mp4")
+    print(f"preview ✓ {out / 'preview.mp4'} + contact sheets out/sheet_*.jpg")
+
+
+def finish(raw, dst):
+    """Loudness to -14 LUFS (where YouTube, TikTok and Instagram normalise), web-friendly mp4."""
+    ff("-i", raw, "-c:v", "copy", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", dst)
+    raw.unlink()
+
+
+def credits(plan) -> list:
+    out = []
+    for s in plan["scenes"]:
+        if s.get("credit") and s.get("show") in ("footage", "image") and (s.get("src") or s.get("file") or s.get("photo")):
+            src = s.get("src")
+            link = next((c.get("url") or (f"https://youtu.be/{c['yt']}" if "/" not in c.get("yt", "/") else c.get("yt")) for c in parts(src) if isinstance(c, dict)), None) if src else s.get("source_url")
+            out.append(f"{s['credit']}" + (f" — {link}" if link else ""))
+    return list(dict.fromkeys(out))
+
+
+def render(d, plan):
+    props, chapters, srt = timeline(d, plan)
+    out, raw = d / "out", d / "out" / "raw.mp4"
+    out.mkdir(exist_ok=True)
+    remotion(d, props, raw, S(plan)["res"] / 1080)
+    finish(raw, out / "video.mp4")
+    ts = lambda x: f"{int(x // 3600):02d}:{int(x % 3600 // 60):02d}:{int(x % 60):02d},{int(x % 1 * 1000):03d}"
+    (out / "captions.srt").write_text("\n".join(f"{i + 1}\n{ts(a)} --> {ts(b)}\n{txt}\n" for i, (a, b, txt) in enumerate(srt)))
+    cr = credits(plan)
+    desc = plan.get("description", "").strip()
+    if chapters and S(plan).get("chapters"):
+        desc += "\n\nChapters\n" + "\n".join(chapters)
+    if cr:
+        desc += "\n\nFootage and photos\n" + "\n".join(cr)
+    desc += "\n\nMade with AI: narration, images and clips are AI-generated" + (" (real footage credited above)." if cr else ".")
+    (out / "description.txt").write_text(desc + "\n")
+    spent = api.spent(d)
+    (out / "metadata.json").write_text(json.dumps({"title": plan.get("title"), "tags": plan.get("tags", []), "format": S(plan)["format"],
+                                                   "aspect": S(plan)["aspect"], "resolution": out_size(plan), "seconds": round(probe(out / "video.mp4"), 1),
+                                                   "cost_usd": round(spent, 2), "synthetic_content": True}, indent=2))
+    size = (out / "video.mp4").stat().st_size / 2 ** 20
+    print(f"render ✓ {out / 'video.mp4'} ({probe(out / 'video.mp4'):.0f} s, {size:.1f} MB, {'x'.join(map(str, out_size(plan)))}) | spent ${spent:.2f}")
+
+
+def cutdowns(d, plan):
+    """plan "cutdowns": [{"scenes": [first, last], "aspect": "9:16", "title": "..."}] → out/cut<N>.mp4 from the same assets
+    (e.g. a vertical Short cut from a YouTube video)."""
+    for n, c in enumerate(plan.get("cutdowns") or [], 1):
+        a, b = c["scenes"]
+        props = timeline(d, plan, only=range(a, b + 1), aspect=c.get("aspect", "9:16"))[0]
+        if c.get("aspect", "9:16") in ("9:16", "4:5") and props["captions"] == "none":
+            props["captions"] = "karaoke"
+        raw = d / "out" / f"cut{n}.raw.mp4"
+        remotion(d, props, raw, S(plan)["res"] / 1080 if c.get("aspect", "9:16") == S(plan)["aspect"] else 1)
+        finish(raw, d / "out" / f"cut{n}.mp4")
+        print(f"cut{n} ✓ {c.get('title', '')} ({props['total'] / props['fps']:.0f} s, {c.get('aspect', '9:16')})")
+
+
+STAGES = {"footage": fetch, "voice": voice, "images": images, "clips": clips, "music": music, "sfx": sfx, "thumbs": thumbs,
+          "preview": preview, "render": render, "cutdowns": cutdowns}
+ORDER = ("sources", "footage", "voice", "images", "clips", "music", "sfx", "thumbs", "render", "cutdowns")
+
+
+def status(d, **kw):
+    f = d / "status.json"
+    cur = json.loads(f.read_text()) if f.exists() else {}
+    cur |= kw | {"updated": time.strftime("%F %T"), "spent": round(api.spent(d), 4)}
+    f.write_text(json.dumps(cur, indent=1))
+
+
+def load(d) -> dict:
+    f = d / "plan.json"
+    if not f.exists():
+        raise SystemExit(f"no plan at {f}: write one with `ezv script \"idea\"` (or by hand, see `ezv guide`)")
+    plan = json.loads(f.read_text())
+    plan.setdefault("settings", {})
+    plan["settings"] = presets.resolve(plan["settings"].get("mode"), plan["settings"].get("format"), plan["settings"])
+    return plan
+
+
+def run(d, plan, stages=None):
+    """Run stages in order (default: everything). Footage queries are resolved first; the plan is checked before any spend."""
+    from . import sources
+    stages = list(stages or ORDER)
+    status(d, stage="check", error=None, started=time.strftime("%F %T"))
+    if "sources" in stages:
+        sources.resolve(d, plan)
+        stages.remove("sources")
+    if any(s in stages for s in ("voice", "images", "clips", "render")) and not check(d, plan):
+        status(d, stage="check", error="plan check failed")
+        raise SystemExit("fix plan.json first (see the ✗ lines)")
+    for name in stages:
+        status(d, stage=name)
+        STAGES[name](d, plan)
+    outs = sorted(str(p.relative_to(d)) for p in (d / "out").glob("*") if p.suffix in (".mp4", ".jpg", ".srt", ".txt", ".json")) if (d / "out").exists() else []
+    status(d, stage="done", outputs=outs)

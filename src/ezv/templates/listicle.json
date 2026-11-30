@@ -1,0 +1,30 @@
+{
+ "about": "a countdown or top-N list: fast, numbered, one item per beat",
+ "kinds": {
+  "card": 2,
+  "image": 2,
+  "video": 3,
+  "t2v": 1
+ },
+ "structures": {
+  "countdown to number one": {},
+  "top 5, fast": {
+   "pace": 3
+  },
+  "three surprising facts": {
+   "hi": 60
+  }
+ },
+ "angles": [
+  "the ones nobody expects",
+  "ranked by impact",
+  "the weirdest",
+  "the cheapest to the priciest",
+  "the oldest to the newest"
+ ],
+ "captions": [
+  "karaoke",
+  "punch"
+ ],
+ "guide": "Listicle: each item = a card with its number and name, then 1-2 visual scenes. Save the best for last. Keep each item under ~10 s on a short."
+}
