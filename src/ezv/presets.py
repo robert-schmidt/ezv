@@ -62,7 +62,7 @@ SETTINGS = {  # key: (type, help). Every one can be set with --set key=value (or
     "sfx": (bool, "generate sound effects where the script asks for them"),
     "fx": (bool, "transitions, colour grade and whooshes; 0 keeps plain cuts"),
     "polish": (int, "voice polish (tighter pauses + a broadcast tone chain), 0 or 1"),
-    "footage": (str, "auto: scenes may search licensed real footage and photos; off: everything is generated"),
+    "footage": (str, "auto: openly licensed footage and photos; auto+youtube: also short credited standard-licence YouTube excerpts; off: everything is generated"),
     "language": (str, "spoken language of the script"),
 }
 

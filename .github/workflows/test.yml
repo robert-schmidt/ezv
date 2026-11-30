@@ -1,0 +1,14 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv -p ${{ matrix.python }} && uv pip install -e ".[test]"
+      - run: .venv/bin/pytest -q
+      - run: .venv/bin/ezv --version && .venv/bin/ezv options > /dev/null

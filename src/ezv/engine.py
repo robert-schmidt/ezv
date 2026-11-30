@@ -430,6 +430,9 @@ def check(d, plan, online=True) -> bool:
             print(f"  OpenRouter balance ${left:.2f}" + (f" · key cap ${cap:.2f} left" if cap is not None else ""))
             if left < est["total"]:
                 errs.append(f"OpenRouter balance ${left:.2f} < est. cost: top up at openrouter.ai/settings/credits")
+            if est.get("lipsync") and left < 15:  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
+                warns.append(f"lip-sync: OpenRouter reserves a worst-case amount per avatar job and may refuse it at ${left:.2f} credit "
+                             "(those lines then play as animated portraits); ~$15+ credit avoids it")
         except Exception as e:
             print(f"  ! couldn't read the OpenRouter balance: {str(e)[:120]}")
     for w in warns:
