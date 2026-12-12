@@ -38,13 +38,14 @@ ezv make "why octopuses have three hearts" --format short --mode low
 <td align="center" width="33%"><a href="docs/examples/octopus-v0.1.mp4"><img src="docs/examples/octopus-v0.1.webp" width="240" alt="The same octopus idea as made by ezv 0.1"></a></td>
 </tr>
 <tr>
-<td valign="top"><b>The Cat Who Kept the Light</b><br>A story with two characters in one room, two AI clips and one lip-synced line. Low mode, 36 s, $0.39.<br><a href="docs/examples/lighthouse.mp4">Watch with sound</a>, <a href="docs/examples/lighthouse.md">screenplay</a>, <a href="docs/examples/lighthouse.plan.json">plan.json</a></td>
-<td valign="top"><b>Why an Octopus's Biggest Heart Stops When It Swims</b><br>An explainer from the one command above, nothing touched. Low mode, 38 s, $0.18.<br><a href="docs/examples/octopus.mp4">Watch with sound</a>, <a href="docs/examples/octopus.md">screenplay</a>, <a href="docs/examples/octopus.plan.json">plan.json</a></td>
-<td valign="top"><b>The same line, on ezv 0.1</b><br>For comparison: label text baked into the pictures and a chart whose numbers nobody checked. 47 s, $0.46.<br><a href="docs/examples/octopus-v0.1.mp4">Watch with sound</a></td>
+<td valign="top"><b>The Cat Who Kept the Light</b><br>A story with two characters in one room, two AI clips and one lip-synced line. Low mode, 36 s, $0.39.<br><a href="docs/examples/lighthouse.mp4">Full video (mp4, 1.8 MB)</a>, <a href="docs/examples/lighthouse.md">screenplay</a>, <a href="docs/examples/lighthouse.plan.json">plan.json</a></td>
+<td valign="top"><b>Why an Octopus's Biggest Heart Stops When It Swims</b><br>An explainer from the one command above, nothing touched. Low mode, 38 s, $0.18.<br><a href="docs/examples/octopus.mp4">Full video (mp4, 2.1 MB)</a>, <a href="docs/examples/octopus.md">screenplay</a>, <a href="docs/examples/octopus.plan.json">plan.json</a></td>
+<td valign="top"><b>The same line, on ezv 0.1</b><br>For comparison: label text baked into the pictures and a chart whose numbers nobody checked. 47 s, $0.46.<br><a href="docs/examples/octopus-v0.1.mp4">Full video (mp4, 2.2 MB)</a></td>
 </tr>
 </table>
 
-The previews are silent loops; the links play the full videos. The story started as
+The previews are silent loops. Each link downloads the full video with sound (GitHub does not play video files kept in a
+repository). The story started as
 `ezv script "A lighthouse keeper and her stubborn cat ride out a storm, and it is the cat who saves the lamp" -t story -m low`;
 two lines of its plan were then changed by hand (one still became a clip, one line was lip-synced) before `ezv run`.
 
