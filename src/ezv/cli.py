@@ -108,6 +108,10 @@ def main(argv=None):
     x.add_argument("slug"), x.add_argument("stages", nargs="*")
     x = sub.add_parser("check", help="validate a plan, estimate cost")
     x.add_argument("slug")
+    x = sub.add_parser("revise", help="change a written plan by asking in words; only what changes is paid for again")
+    x.add_argument("slug"), x.add_argument("change", nargs="+", help="what to change, e.g. \"make the opening line shorter\"")
+    x = sub.add_parser("undo", help="back to the plan before the last change (free: its assets are still cached)")
+    x.add_argument("slug")
     x = sub.add_parser("status", help="progress, spend and outputs of a video")
     x.add_argument("slug")
     sub.add_parser("list", help="videos in the workdir")
@@ -172,6 +176,17 @@ def main(argv=None):
     elif a.cmd == "check":
         d = config.video_dir(a.slug)
         sys.exit(0 if engine.check(d, engine.load(d)) else 1)
+    elif a.cmd == "revise":
+        from . import writer
+        d = config.video_dir(a.slug)
+        if writer.revise(d, engine.load(d), " ".join(a.change)):
+            print(f"next: `ezv check {d.name}` (what the change costs), then `ezv run {d.name}`")
+    elif a.cmd == "undo":
+        from . import writer
+        d = config.video_dir(a.slug)
+        writer.undo(d)
+        print(f"undo ✓ {d / 'plan.json'} is the plan from before the last change (`ezv undo {d.name}` again brings the change back)")
+        engine.check(d, engine.load(d), online=False)
     elif a.cmd == "status":
         d = config.video_dir(a.slug)
         print((d / "status.json").read_text() if (d / "status.json").exists() else f"no runs yet for {d}")

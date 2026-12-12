@@ -537,7 +537,7 @@ def check(d, plan, online=True) -> bool:
     if sc and sc[0].get("show") not in MOVING + ("card", "title"):
         warns.append("scene 0 is a still: open on motion (video, t2v, footage) so the first second moves")
     # script lints
-    meta = json.dumps({k: v for k, v in plan.items() if k not in ("scenes", "dice", "settings")})
+    meta = json.dumps({k: v for k, v in plan.items() if k not in ("scenes", "dice", "settings", "revision")})
     for pat in BANNED:
         hits = [i for i, s in enumerate(sc) if re.search(rf"\b{pat}", s.get("say", ""), re.I)]
         if hits or re.search(rf"\b{pat}", meta, re.I):
@@ -1373,6 +1373,21 @@ def finish(raw, dst):
     raw.unlink()
 
 
+def plan_key(plan) -> str:
+    """What the render depends on, as one key: the plan without its notes and its budget. The render leaves it in metadata.json."""
+    return h(json.dumps({k: v for k, v in plan.items() if k not in ("settings", "revision", "review")}, sort_keys=True),
+             json.dumps({k: v for k, v in S(plan).items() if k != "max_cost"}, sort_keys=True))
+
+
+def stale(d, plan) -> bool:
+    """The finished video shows an earlier plan: something changed since it was rendered. False when there is no video yet."""
+    video, meta = d / "out" / "video.mp4", d / "out" / "metadata.json"
+    if not video.exists():
+        return False
+    key = json.loads(meta.read_text()).get("plan") if meta.exists() else None
+    return key != plan_key(plan) if key else (d / "plan.json").stat().st_mtime > video.stat().st_mtime  # a video from before the key: by date
+
+
 def credits(plan) -> list:
     out = []
     for s in plan["scenes"]:
@@ -1404,7 +1419,7 @@ def render(d, plan):
     spent = api.spent(d)
     (out / "metadata.json").write_text(json.dumps({"title": plan.get("title"), "tags": plan.get("tags", []), "format": S(plan)["format"],
                                                    "aspect": S(plan)["aspect"], "resolution": out_size(plan), "seconds": round(probe(out / "video.mp4"), 1),
-                                                   "cost_usd": round(spent, 2), "synthetic_content": True}, indent=2))
+                                                   "cost_usd": round(spent, 2), "synthetic_content": True, "plan": plan_key(load(d))}, indent=2))  # the plan as it is on disk
     size = (out / "video.mp4").stat().st_size / 2 ** 20
     print(f"render ✓ {out / 'video.mp4'} ({probe(out / 'video.mp4'):.0f} s, {size:.1f} MB, {'x'.join(map(str, out_size(plan)))}) | spent ${spent:.2f}")
 

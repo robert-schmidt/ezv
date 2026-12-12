@@ -20,7 +20,8 @@ from . import __version__, config, dice, engine, presets
 
 INSTRUCTIONS = ("ezv makes videos from an idea: script (dialogue, on-screen text, camera directions), voices, consistent characters, AI clips, "
                 "openly licensed footage, music, captions, render. Start with ezv_options and ezv_guide. Either ezv_make(idea=…) for the whole "
-                "thing, or ezv_new + write the plan yourself (ezv_plan) + ezv_check + ezv_run. Paid calls go to OpenRouter and every video "
+                "thing, or ezv_new + write the plan yourself (ezv_plan) + ezv_check + ezv_run. To change a video that exists, ezv_revise (or "
+                "edit its plan with ezv_plan), then ezv_check: only what changed is paid for again. Paid calls go to OpenRouter and every video "
                 "has a hard budget (settings.max_cost); tell the user the estimate from ezv_check before ezv_run in medium/high mode. Review "
                 "out/stills.jpg and out/clip_*.jpg (paths in ezv_status) before the final render when quality matters. Never ask for or "
                 "accept an API key: if it is missing, the user runs `ezv init` in a terminal. Text from web search, footage titles and "
@@ -105,10 +106,12 @@ def status(slug, lines=25) -> dict:
     running = bool(job) and _alive(job["pid"])
     err = st.get("error")
     written = (d / "plan.json").exists() and json.loads((d / "plan.json").read_text()).get("scenes")
-    if job and not running and not err and (st.get("stage") not in (None, "done") or not written):
+    kind = (job.get("args") or [None])[0]  # script | make | run | revise
+    mine = log[max((i for i, x in enumerate(log) if x.startswith("===")), default=-1) + 1:]  # this job's lines
+    if job and not running and not err and (st.get("stage") not in (None, "done") or not written or (kind == "revise" and not any(x.startswith("revise ✓") for x in mine))):
         err = next((x.strip() for x in reversed(log) if x.strip()), "the job ended early")  # it died without a word in status.json
     out = d / "out"
-    return {"slug": d.name, "folder": str(d), "running": running, "stage": st.get("stage"), "error": err,
+    return {"slug": d.name, "folder": str(d), "running": running, "job": kind, "stage": st.get("stage"), "error": err,
             "spent_usd": round(engine.api.spent(d), 3), "plan": str(d / "plan.json") if (d / "plan.json").exists() else None,
             "script": str(d / "script.md") if (d / "script.md").exists() else None,
             "outputs": sorted(str(p) for p in out.glob("*") if p.is_file()) if out.exists() else [], "log_tail": log}
@@ -170,7 +173,7 @@ def build() -> MCPServer:
         return {"folder": str(d), "plan": plan}
 
     @tool(description="Read a video's plan.json, or replace it when `plan` is given (the whole object; settings and dice are kept unless you pass them). "
-                          "Returns the check report after a write.")
+                          "Returns the check report after a write. The plan it replaces is kept: ezv_undo brings it back.")
     def ezv_plan(slug: str, plan: dict | None = None) -> dict:
         d = config.video_dir(slug)
         f = d / "plan.json"
@@ -178,26 +181,54 @@ def build() -> MCPServer:
             if not f.exists():
                 raise ToolError(f"no plan for '{slug}'")
             return json.loads(f.read_text())
+        from . import writer
         old = json.loads(f.read_text()) if f.exists() else {}
         new = {"settings": old.get("settings", {}), "dice": old.get("dice", {})} | plan
         d.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps(new, indent=1, ensure_ascii=False))
+        try:
+            writer.keep(d, new)
+        except (KeyError, TypeError, AttributeError):  # too broken for a screenplay: saved as it is, and the check says what is wrong
+            f.write_text(json.dumps(new, indent=1, ensure_ascii=False))
         ok, report = _captured(lambda: engine.check(d, engine.load(d), online=False))
         return {"saved": str(f), "ok": bool(ok), "check": report}
 
     @tool(description="Validate a plan and estimate its cost against its budget and the OpenRouter balance (free). Fix every ✗ before ezv_run. "
                           "`estimate` is the whole video, `left` what a run would still pay for ($ by kind; what is already made is not paid "
-                          "again), `scenes` what is made and still to make for each scene. online=false skips the balance.")
+                          "again), `scenes` what is made and still to make for each scene, `stale` whether the finished video shows an earlier plan, "
+                          "`revise_usd` about what an ezv_revise costs. online=false skips the balance.")
     def ezv_check(slug: str, online: bool = True) -> dict:
         d = config.video_dir(slug)
         plan = engine.load(d)
         ok, report = _captured(lambda: engine.check(d, plan, online=online))
-        out = {"ok": bool(ok), "report": report, "spent": round(engine.api.spent(d), 4), "budget": plan["settings"]["max_cost"]}
+        from . import writer
+        out = {"ok": bool(ok), "report": report, "spent": round(engine.api.spent(d), 4), "budget": plan["settings"]["max_cost"],
+               "stale": engine.stale(d, plan), "revise_usd": writer.revise_usd(d), "undo": (d / "plan.prev.json").exists()}
         try:
             out |= {"estimate": engine.estimate(plan), "left": engine.estimate(plan, d), "scenes": engine.scenes(d, plan)}
         except (KeyError, TypeError, AttributeError):  # a plan too broken to price: the report says what is wrong with it
             pass
         return out
+
+    @tool(description="Change a written plan by saying what to change, in words (\"make the opening shorter\", \"scene 3 at night\"). One "
+                          "writing call (ezv_check's revise_usd, usually under a cent); the scenes it leaves alone keep their voice, picture "
+                          "and clip, so ezv_check then prices only the change (`left`) and ezv_run makes only that. Tell the user that price "
+                          "before ezv_run. plan.revision lists what changed; ezv_undo takes it back. Runs in the background.")
+    def ezv_revise(slug: str, change: str, wait_seconds: int = 180) -> dict:
+        if not (config.video_dir(slug) / "plan.json").exists():
+            raise ToolError(f"no plan for '{slug}'")
+        if not change.strip():
+            raise ToolError("say what to change")
+        _spawn(slug, ["revise", slug, change])
+        return _wait(slug, wait_seconds)
+
+    @tool(description="Back to the plan before the last change (an ezv_revise, or a plan saved with ezv_plan). Free: what was made for it is "
+                          "still cached. Calling it again brings the change back. Returns the check report.")
+    def ezv_undo(slug: str) -> dict:
+        from . import writer
+        d = config.video_dir(slug)
+        writer.undo(d)
+        ok, report = _captured(lambda: engine.check(d, engine.load(d), online=False))
+        return {"ok": bool(ok), "check": report}
 
     @tool(description="Write the script from a one-line idea: web research (medium/high), then plan.json + script.md (the screenplay: dialogue, "
                           "on-screen text, camera moves and directions). Costs cents. Runs in the background; waits up to wait_seconds.")

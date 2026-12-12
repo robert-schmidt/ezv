@@ -361,3 +361,60 @@ def test_an_edit_is_priced_and_the_rest_is_not(home, capsys):
     assert not engine.check(d, plan, online=False)
     out = capsys.readouterr().out
     assert "left to pay $" in out and "on top of $" in out
+
+
+def test_a_change_asked_for_in_words_touches_only_what_it_names(home, monkeypatch, capsys):
+    from ezv import cli, mcp_server
+    d, plan = writer.new("r", "explainer", "short", "low", idea="honey", seed=1)
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "say": "One two three.", "prompt": "a jar", "chapter": "A"},
+                                                     {"show": "image", "say": "Four five six.", "prompt": "a comb", "chapter": "B"}]}
+    writer.keep(d, plan, undo=False)
+    for s in plan["scenes"]:
+        api.save(engine.img_path(d, plan, s), b"jpg")
+    api.log_cost(d, "script some/model", 0.004)
+    assert writer.revise_usd(d) == 0.004 and not (d / "plan.prev.json").exists()
+    answers = [{"changes": ["scene 1: the comb is now golden"], "scenes": {"1": dict(plan["scenes"][1], prompt="a golden comb")}}]
+    asked = []
+    monkeypatch.setattr(api, "chat", lambda d, model, messages, cap, est, **k: asked.append((messages[-1]["content"], est)) or json.dumps(answers.pop(0)))
+    cli.main(["revise", "r", "make", "the", "comb", "golden"])
+    saved = engine.load(d)
+    assert asked[0][1] == 0.004 and "THE CHANGE ASKED FOR:\nmake the comb golden" in asked[0][0]  # guarded by what writing cost here, not a guess
+    assert saved["scenes"][0] == plan["scenes"][0] and saved["scenes"][1]["prompt"] == "a golden comb"
+    assert saved["revision"] == {"asked": "make the comb golden", "changes": ["scene 1: the comb is now golden"], "scenes": [1]}
+    assert "a golden comb" in (d / "script.md").read_text() and "revise ✓ 1 scene changed (1)" in capsys.readouterr().out
+    assert [s["todo"] for s in engine.scenes(d, saved)] == [["voice"], ["voice", "picture"]]  # the first still is kept, the second is drawn again
+
+    cli.main(["undo", "r"])  # one step back, and again to bring the change back
+    assert engine.load(d)["scenes"][1]["prompt"] == "a comb" and "revision" not in engine.load(d) and "a golden comb" not in (d / "script.md").read_text()
+    writer.undo(d)
+    assert engine.load(d)["scenes"][1]["prompt"] == "a golden comb"
+
+    answers[:] = [{"changes": ["x"], "scenes": {"0": {"show": "nope"}}}, {"scenes": {"0": {"show": "still nope"}}}]  # a change that breaks the plan
+    with pytest.raises(SystemExit, match="dropped"):
+        writer.revise(d, engine.load(d), "break it")
+    assert engine.load(d)["scenes"][0]["show"] == "image" and len(asked) == 3
+    answers[:] = [{"changes": []}]
+    assert writer.revise(d, engine.load(d), "do nothing") == [] and "nothing changed" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        writer.revise(d, engine.load(d), "  ")
+
+    # the finished video knows when its plan has moved on; a revise that failed is the job's error
+    (d / "out").mkdir()
+    (d / "out" / "video.mp4").write_bytes(b"mp4")
+    (d / "out" / "metadata.json").write_text(json.dumps({"plan": engine.plan_key(engine.load(d))}))
+    assert not engine.stale(d, engine.load(d))
+    writer.undo(d)
+    assert engine.stale(d, engine.load(d))
+    cap = engine.load(d)
+    cap["settings"]["max_cost"] = 9
+    assert engine.plan_key(cap) == engine.plan_key(engine.load(d))  # a new spending limit is not a new video
+    engine.status(d, stage="done", error=None)
+    (d / "job.json").write_text(json.dumps({"pid": 1, "args": ["revise", "r", "x"]}))
+    monkeypatch.setattr(mcp_server, "_alive", lambda pid: False)
+    (d / "log.txt").write_text("=== ezv revise r x\nrevise ✓ 1 scene changed (1)\n  - scene 1\n")
+    st = mcp_server.status("r")
+    assert st["job"] == "revise" and st["error"] is None
+    (d / "log.txt").write_text("=== ezv revise r x\nrevise ✓ 1 scene changed\n=== ezv revise r y\nthe change broke the plan's check and was dropped: scene 0\n")
+    assert mcp_server.status("r")["error"].startswith("the change broke")
+    names = {t.name for t in asyncio.run(mcp_server.build().list_tools())}
+    assert {"ezv_revise", "ezv_undo"} <= names
