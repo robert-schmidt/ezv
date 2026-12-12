@@ -6,6 +6,8 @@ import pytest
 
 from ezv import api, config, dice, engine, presets, sources, writer
 
+CATALOG = api.catalog  # the real one: the fixture below stands in for it
+
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
@@ -300,3 +302,17 @@ def test_a_job_can_be_stopped_and_the_key_comes_in_on_stdin(home, monkeypatch, c
     setup.init(key="-", interactive=False)
     assert config.load()["openrouter_api_key"] == "sk-test-123"
     assert "sk-test" not in capsys.readouterr().out
+
+
+def test_no_key_and_no_catalogue_is_not_the_end(home, monkeypatch):
+    from ezv import mcp_server
+
+    def no_key(*a, **k):
+        raise SystemExit("No OpenRouter API key")
+    monkeypatch.setattr(api, "call", no_key)
+    assert CATALOG("video") == []  # first run, nothing cached, no key: the built-in choices stand in
+    app = mcp_server.build()
+    assert asyncio.run(app.call_tool("ezv_list", {})) is not None
+    monkeypatch.setattr(presets, "resolve", no_key)
+    with pytest.raises(Exception, match="No OpenRouter API key"):  # a tool's error, not the server's exit
+        asyncio.run(app.call_tool("ezv_roll", {}))

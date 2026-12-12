@@ -110,7 +110,7 @@ def catalog(kind: str) -> list:
         try:
             data = call("/videos/models" if kind == "video" else f"/models?output_modalities={kind}", timeout=30, tries=2)["data"]
             save(f, json.dumps(data).encode())
-        except Exception:
+        except (Exception, SystemExit):  # offline, or no key yet (SystemExit): the built-in choices stand in
             if not f.exists():
                 return []
     return [m for m in json.loads(f.read_text()) if not config.denied(m["id"])]
