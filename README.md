@@ -75,12 +75,12 @@ agent follows with `ezv_status`, so no tool call hits a client timeout. The serv
 
 ## Modes, formats, types
 
-`ezv options` lists everything below, plus every setting, voice and camera move.
+`ezv options` lists everything below, plus every setting, voice, framing and camera move.
 
 | Mode | Output | Budget | What changes |
 |---|---|---|---|
-| `low` | 720p | $1 | cheapest image, clip and writer models, ~25% moving scenes, portraits instead of lip-sync. ~$0.20-0.60 a short |
-| `medium` | 1080p | $4 | web research, half the scenes move, lip-synced characters, sound effects (the default) |
+| `low` | 720p | $1 | cheapest image, clip, voice and writer models, 480p clips bought short and slowed to fit, ~25% moving scenes, portraits instead of lip-sync. ~$0.15-0.60 a short |
+| `medium` | 1080p | $4 | web research, an editor's read of the script, half the scenes move, lip-synced characters, sound effects (the default) |
 | `high` | 1440p | $15 | best models, 1080p clips, most scenes move, voice polish |
 
 | Format | Frame | Default length | Notes |
@@ -135,6 +135,9 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `talk` / `talk_model` | `lipsync` (an AI clip of the character speaking) or `still` (their portrait, animated); the lip-sync model |
 | `tts_model` / `voice` | text-to-speech model; narrator voice (`ezv options voices`) |
 | `llm` / `research` | the model that researches and writes; web research on or off |
+| `edit` | an editor reads the script before anything is made (the argument, continuity, picture against line) and rewrites only the scenes that fail |
+| `gate` | each still is looked at before it is paid to move; a bad one is drawn again, once |
+| `stretch` | how far an AI clip may be slowed to cover its scene, so fewer seconds are bought: 1.1 (up to 10%), 1.25 in low mode (in-between frames made locally), 1 = never |
 | `captions` | karaoke, plain, punch, typewriter, none |
 | `chapters` / `thumbs` | YouTube chapters; number of thumbnails |
 | `music` | auto (your `music_dir`, else a composed track), none, or a path |
@@ -165,16 +168,23 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 ## How a video is made
 
 ```
-idea ─► dice (template) ─► research (web) ─► plan.json + script.md ─► check (lint + cost estimate)
+idea ─► dice (template) ─► research (web) ─► outline, then plan.json + script.md ─► check (lint + cost estimate) ─► editor's read
      ─► sources (licensed footage/photos) ─► voice (one take per speaker, cut per scene on word timings)
-     ─► images (stills + character sheets) ─► clips (image-to-video, text-to-video, lip-sync)
+     ─► images (stills + character and place sheets) ─► a look at each still about to move ─► clips (image-to-video, text-to-video, lip-sync)
      ─► music (yours or composed) ─► sfx ─► thumbs ─► render (Remotion) ─► loudness -14 LUFS ─► cut-downs
 ```
 
+- **Script:** the writer outlines first (`logic`: the question and its answer; `beats`: each step and how it follows from the
+  one before), and every scene names the beat it shows; the check holds it to that. In medium and high an editor then reads
+  the plan and rewrites only the scenes that fail.
 - **Voice:** one take per paragraph and speaker, so the delivery flows, then cut per scene on word timestamps
-  (ElevenLabs v3 and Scribe through OpenRouter). Pronunciations go in `pron`, stress in `*word*`.
+  (ElevenLabs and Scribe through OpenRouter). A take the transcript doesn't match is read again, once. Pronunciations go in
+  `pron`, stress in `*word*`.
 - **Pictures:** a still per scene; scenes marked to move become image-to-video clips from that still, or text-to-video.
+  Each recurring character and place is drawn once and passed with every scene it is in, so faces, rooms and light hold.
   Talk scenes are lip-synced to the character's own voice track (HeyGen Avatar 6).
+- **Clip seconds are the bill:** a clip a little shorter than its scene is slowed to fit instead of buying another second,
+  and a still is looked at before it is paid to move.
 - **Edit:** camera moves on stills (push-in, pan, crane, crash-zoom, handheld…), transitions picked by scene type,
   karaoke/punch/typewriter captions, animated charts (bar, line, donut), count-up stats, chapter tags, lower-thirds, credit
   chips on real footage, music ducked under speech.
@@ -190,17 +200,22 @@ The full format is in [`src/ezv/GUIDE.md`](src/ezv/GUIDE.md) (`ezv guide`). A ta
 
 ```json
 {
+ "logic": {"question": "Why doesn't honey rot?", "answer": "It is too dry and too sealed for anything to live in it."},
+ "beats": [{"point": "Honey from Egyptian tombs is still edible."},
+           {"point": "It holds too little water for microbes.", "link": "because"},
+           {"point": "So a sealed jar keeps for millennia.", "link": "therefore"}],
  "title": "Why Honey Never Spoils",
  "style": "macro food photography, warm amber backlight, shallow depth of field",
  "narrator": {"voice": "george"},
  "characters": {"mira": {"name": "Mira", "look": "woman, early 30s, copper curls, olive corduroy blazer", "voice": "alice"}},
+ "places": {"studio": {"look": "small podcast studio, one microphone on a walnut desk, amber lamp"}},
  "scenes": [
-  {"show": "t2v", "say": "Archaeologists found honey in Egyptian tombs. Still *edible*.",
-   "prompt": "golden honey pouring into an ancient clay pot", "action": "honey ribbons fold over themselves", "camera": "push-in"},
-  {"show": "talk", "speaker": "mira", "say": "So why doesn't it rot?", "prompt": "Mira at a podcast mic, warm studio"},
-  {"show": "stat", "say": "Honey is only about seventeen percent water.", "value": "17%", "label": "water in honey", "source": "US National Honey Board"},
-  {"show": "footage", "say": "Bees seal every cell with wax.", "query": "honeybees capping honeycomb macro"},
-  {"show": "card", "say": "That jar will outlive you.", "text": "It will outlive you"}
+  {"beat": 0, "show": "t2v", "say": "Archaeologists found honey in Egyptian tombs. Still *edible*.",
+   "prompt": "golden honey pouring into an ancient clay pot", "action": "honey ribbons fold over themselves", "shot": "close-up", "camera": "push-in"},
+  {"beat": 0, "show": "talk", "speaker": "mira", "cast": ["mira"], "place": "studio", "say": "So why doesn't it rot?", "prompt": "Mira at the microphone"},
+  {"beat": 1, "show": "stat", "say": "Honey is only about seventeen percent water.", "value": "17%", "label": "water in honey", "source": "US National Honey Board"},
+  {"beat": 2, "show": "footage", "say": "Bees seal every cell with wax.", "query": "honeybees capping honeycomb macro"},
+  {"beat": 2, "show": "card", "say": "That jar will outlive you.", "text": "It will outlive you"}
  ]
 }
 ```
