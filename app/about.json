@@ -13,6 +13,9 @@
     "releases": "https://github.com/robert-schmidt/ezv/releases/latest",
     "openrouter": "https://openrouter.ai",
     "remotion": "https://www.remotion.dev",
-    "electron": "https://www.electronjs.org"
+    "electron": "https://www.electronjs.org",
+    "youtube-upload": "https://www.youtube.com/upload",
+    "tiktok-upload": "https://www.tiktok.com/tiktokstudio/upload",
+    "instagram-upload": "https://www.instagram.com/"
   }
 }

@@ -93,6 +93,16 @@ module.exports = async (win, app, asked) => {
     await until('the new video to load', `document.querySelector('.player video')?.readyState >= 1`);
     ok(true, 'editing again from the cache runs to the end');
 
+    // posting: what to paste where, copied with one press; nothing is uploaded and no account is asked for
+    await until('the post panel', `document.querySelectorAll('#post details').length === 3`, 60000);
+    ok((await text('#post details[open] summary')).startsWith('YouTube') && await js(`return !!document.querySelector('#post details[open] [data-link=youtube-upload]')`), `a finished video says where it can go: ${await js(`return [...document.querySelectorAll('#post summary')].map((s) => s.textContent).join(', ')`)}`);
+    await click('#post details[open] [data-copy="0.0"]');
+    await until('the copy', `document.querySelector('#post [data-copy="0.0"]').textContent === 'Copied'`);
+    ok(asked.copied === await text('#post details[open] .paste pre') && asked.copied.length > 10, `Copy puts the title on the clipboard: ${asked.copied}`);
+    ok(/AI-made/.test(await text('#post details[open] .hint')), `and the AI label is asked for: ${(await text('#post details[open] .hint')).trim()}`);
+    await js(`document.querySelector('#post').scrollIntoView()`);
+    await shot('5g-post');
+
     // changing a finished video: by hand (free to save, priced before it is made), undone, and in words (asked first)
     await until('the change box', `document.querySelector('#change [data-act=scenes]')`, 60000);
     ok(await js(`return document.querySelector('#estimate').hidden`), 'a finished video that shows its script is offered nothing to pay for');

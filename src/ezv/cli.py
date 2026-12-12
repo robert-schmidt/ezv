@@ -112,6 +112,8 @@ def main(argv=None):
     x.add_argument("slug"), x.add_argument("change", nargs="+", help="what to change, e.g. \"make the opening line shorter\"")
     x = sub.add_parser("undo", help="back to the plan before the last change (free: its assets are still cached)")
     x.add_argument("slug")
+    x = sub.add_parser("post", help="what to paste where when uploading a finished video (YouTube, TikTok, Instagram); uploads nothing")
+    x.add_argument("slug")
     x = sub.add_parser("status", help="progress, spend and outputs of a video")
     x.add_argument("slug")
     sub.add_parser("list", help="videos in the workdir")
@@ -187,6 +189,14 @@ def main(argv=None):
         writer.undo(d)
         print(f"undo ✓ {d / 'plan.json'} is the plan from before the last change (`ezv undo {d.name}` again brings the change back)")
         engine.check(d, engine.load(d), online=False)
+    elif a.cmd == "post":
+        d = config.video_dir(a.slug)
+        p = engine.post(d, engine.load(d))
+        print(f"the video: {p['video']}" + "".join(f"\nthumbnail: {x}" for x in p["thumbnails"]))
+        for place in p["places"]:
+            print(f"\n== {place['name']}: upload at {place['upload']}\n   AI label: {place['ai']}")
+            for label, text in place["fields"]:
+                print(f"-- {label}\n{text}")
     elif a.cmd == "status":
         d = config.video_dir(a.slug)
         print((d / "status.json").read_text() if (d / "status.json").exists() else f"no runs yet for {d}")

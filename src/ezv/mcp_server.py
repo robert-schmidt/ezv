@@ -262,6 +262,12 @@ def build() -> MCPServer:
         _spawn(slug, ["run", slug, *(stages or [])])
         return _wait(slug, wait_seconds)
 
+    @tool(description="For a finished video, what to paste where when the user uploads it by hand: per place (YouTube, TikTok, Instagram) the "
+                          "upload page, the title/caption/tags cut to its limits and where its AI label is. Free; uploads nothing.")
+    def ezv_post(slug: str) -> dict:
+        d = config.video_dir(slug)
+        return engine.post(d, engine.load(d))
+
     @tool(description="Progress of a video: running or not, stage, error, $ spent, plan/script paths, output files (video, QA sheets), log tail. "
                           "wait_seconds > 0 waits for the job to finish (up to that long).")
     def ezv_status(slug: str, wait_seconds: int = 0) -> dict:

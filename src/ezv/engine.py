@@ -1428,6 +1428,35 @@ def render(d, plan):
     print(f"render ✓ {out / 'video.mp4'} ({probe(out / 'video.mp4'):.0f} s, {size:.1f} MB, {'x'.join(map(str, out_size(plan)))}) | spent ${spent:.2f}")
 
 
+PLACES = (  # id, name, its upload page, how many hashtags sit well there, where its AI label is
+    ("youtube", "YouTube", "https://www.youtube.com/upload", 3, "In the upload's details, under “Altered content”, answer Yes."),
+    ("tiktok", "TikTok", "https://www.tiktok.com/tiktokstudio/upload", 5, "Switch on “AI-generated content” before you post."),
+    ("instagram", "Instagram", "https://www.instagram.com/", 5, "Add the AI label before you share."))
+
+
+def post(d, plan) -> dict:
+    """What to paste where when the finished video is uploaded by hand (`ezv post`): for each place its upload page, the title and
+    caption cut to what it takes, and where its AI label is. Nothing is uploaded from here and no account is touched: every
+    platform's upload API wants a registered, reviewed app of ezv's own, and two of them a secret no open program can keep."""
+    out = d / "out"
+    if not (out / "video.mp4").exists():
+        raise SystemExit(f"{d.name} has no finished video yet: `ezv run {d.name}`")
+    title, about = str(plan.get("title", "")).strip(), str(plan.get("description", "")).strip()
+    desc = (out / "description.txt").read_text().strip() if (out / "description.txt").exists() else about
+    words = [str(x).strip().lstrip("#") for x in plan.get("tags") or [] if str(x).strip()]
+    tags = list(dict.fromkeys(t for t in (re.sub(r"\W", "", w) for w in words) if t))
+    hashed = lambda n: " ".join("#" + t for t in tags[:n])
+    short = S(plan)["aspect"] in ("9:16", "4:5", "1:1") and probe(out / "video.mp4") <= 180  # what YouTube takes as a Short
+    places = []
+    for pid, name, url, n, ai in PLACES:
+        if pid == "youtube":
+            fields = [["Title", title[:100]], ["Description", "\n\n".join(x for x in (desc, hashed(n)) if x)[:5000]], ["Tags", ", ".join(words)[:500]]]
+        else:
+            fields = [["Caption", "\n\n".join(x for x in (title, about.split("\n\n")[0], hashed(n)) if x)[:2200]]]
+        places.append({"id": pid, "name": name + (" Shorts" if pid == "youtube" and short else ""), "upload": url, "fields": fields, "ai": ai})
+    return {"video": str(out / "video.mp4"), "thumbnails": sorted(str(p) for p in out.glob("thumb[0-9].jpg")), "places": places}
+
+
 def cutdowns(d, plan):
     """plan "cutdowns": [{"scenes": [0, 1, 2, 7], "aspect": "9:16", "title": "..."}] → out/cut<N>.mp4 from the same assets
     (e.g. a vertical Short cut from a YouTube video): the scenes listed, in that order."""

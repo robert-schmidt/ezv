@@ -432,3 +432,19 @@ def test_a_picture_can_be_made_again_and_a_script_has_a_price_before_it_is_writt
     monkeypatch.setattr(api, "catalog", lambda kind: [{"id": st["llm"], "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}}])
     cheap = writer.script_usd(st | {"edit": False, "research": False})
     assert 0.002 < cheap < 0.01 and writer.script_usd(st | {"edit": True, "research": True}) > 2 * cheap
+
+
+def test_what_to_paste_where_when_posting(home, monkeypatch):
+    d, plan = writer.new("po", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T" * 120, "description": "What it is about.\n\nMore.", "tags": ["octopus hearts", "#sea", "sea", "!!"], "style": "s",
+             "scenes": [{"show": "card", "say": "One.", "text": "one"}]}
+    with pytest.raises(SystemExit, match="no finished video"):
+        engine.post(d, plan)
+    api.save(d / "out" / "video.mp4", b"mp4"), api.save(d / "out" / "description.txt", b"What it is about.\n\nMade with AI.\n")
+    monkeypatch.setattr(engine, "probe", lambda f: 40.0)
+    p = engine.post(d, plan)
+    yt, tt, ig = p["places"]
+    assert yt["name"] == "YouTube Shorts" and dict(yt["fields"])["Title"] == "T" * 100 and "Made with AI." in dict(yt["fields"])["Description"]
+    assert dict(yt["fields"])["Tags"] == "octopus hearts, sea, sea, !!" and dict(yt["fields"])["Description"].endswith("#octopushearts #sea")
+    assert dict(tt["fields"])["Caption"] == "T" * 120 + "\n\nWhat it is about.\n\n#octopushearts #sea" and len(dict(ig["fields"])["Caption"]) <= 2200
+    assert all(x["upload"].startswith("https://") and x["ai"] for x in p["places"]) and p["video"].endswith("out/video.mp4")

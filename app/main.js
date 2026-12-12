@@ -1,7 +1,7 @@
 // ezv for the desktop. The window is a face for the `ezv` command line: every action on a video is a tool call to
 // `ezv mcp` (mcp.js), and setup is `ezv init` / `ezv setup`. The app keeps one setting of its own (the videos folder);
 // the key and the defaults live in the CLI's config, so the terminal and the window always agree.
-const { app, BrowserWindow, ipcMain, protocol, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, shell, dialog, clipboard, ShareMenu } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -194,7 +194,15 @@ const handlers = {
     } else if (what === 'plan') {
       const p = inside(arg, 'plan.json');
       if (p && fs.existsSync(p)) await shell.openPath(p);
+    } else if (what === 'share') {  // macOS: the system's share sheet for the finished video (AirDrop to a phone, Messages, Mail)
+      const p = inside(arg, 'out', 'video.mp4');
+      if (p && fs.existsSync(p) && ShareMenu) new ShareMenu({ filePaths: [p] }).popup({ window: win });
     } else if (what === 'videos') await shell.openPath(workdir());
+  },
+  // a title or a caption, to paste into an upload page (tests keep it off the real clipboard)
+  copy(text) {
+    if (process.env.EZV_APP_DRIVE && !app.isPackaged) asked.copied = String(text); else clipboard.writeText(String(text));
+    return true;
   },
   update(what) {
     if (what === 'check') updater?.check();

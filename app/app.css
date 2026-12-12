@@ -103,6 +103,13 @@ details[open] > summary { margin-bottom: 8px; }
 .tick { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .tick > * { font-size: 13px; color: var(--mute); }
 .end span { display: flex; }
+#post details { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+#post details[open] { display: grid; gap: 12px; padding-bottom: 14px; }
+#post summary { color: var(--text); font-weight: 600; }
+.paste { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; align-items: start; }
+.paste b { color: var(--mute); font-weight: 400; font-size: 12px; padding-top: 2px; }
+.paste pre { font: 13px/1.5 var(--ui); color: var(--text); max-height: 132px; overflow-y: auto; }
+.paste button { padding: 3px 10px; font-size: 12px; }
 .end { border-top: 1px solid var(--line); padding-top: 14px; justify-content: space-between; }
 
 /* the script, as a page on the desk */

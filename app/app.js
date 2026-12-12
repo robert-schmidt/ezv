@@ -220,7 +220,8 @@ async function refreshVideo(full) {
     v.plan = st.plan ? await ezv.tool('ezv_plan', { slug }).catch(() => null) : null;
     v.has = !!v.plan?.scenes?.length;  // the writer leaves settings and the idea in plan.json first; it is a plan once it has scenes
     const text = (rel) => fetch(media(slug, rel, v.stamp)).then((r) => (r.ok ? r.text() : '')).catch(() => '');
-    [v.script, v.desc] = await Promise.all([st.script ? text('script.md') : '', v.video ? text('out/description.txt') : '']);
+    [v.script, v.desc, v.post] = await Promise.all([st.script ? text('script.md') : '', v.video ? text('out/description.txt') : '',
+      v.video && can() ? ezv.tool('ezv_post', { slug }).catch(() => null) : null]);
     if (S.slug !== slug) return;
     v.check = null;
     renderVideo();
@@ -232,7 +233,7 @@ async function refreshVideo(full) {
 }
 
 function renderVideo() {
-  const { st, plan, has, script, desc, video, stills, stamp } = S.v, set = plan?.settings || {};
+  const { st, plan, has, script, desc, video, stills, stamp, post } = S.v, set = plan?.settings || {};
   const idea = plan?.idea || (S.pending?.slug === st.slug ? S.pending.idea : '');
   main.innerHTML = `<div class="thread">
     <header class="head">
@@ -249,7 +250,16 @@ function renderVideo() {
     ${video ? `<section class="block"><h2>The video</h2>
       <div class="player ${ASPECT[set.aspect] || 'tall'}"><video controls preload="metadata" src="${media(st.slug, 'out/video.mp4', stamp)}"></video></div>
       <p class="row"><button class="primary" data-act="show">Show the file</button><button data-act="render" ${st.running ? 'disabled' : ''} title="Free: the same voices, pictures and clips are cut together again.">Edit it again, free</button></p>
-      ${desc ? `<details><summary>Title, description and credits for uploading</summary><pre>${esc(desc)}</pre></details>` : ''}
+      ${desc && !post ? `<details><summary>Title, description and credits for uploading</summary><pre>${esc(desc)}</pre></details>` : ''}
+    </section>` : ''}
+    ${video && post ? `<section class="block" id="post"><h2>Post it</h2>
+      <p class="from">You upload it yourself, signed in as you: ezv never touches your accounts. Open the upload page, choose the video, and paste what is below.</p>
+      ${post.places.map((p, i) => `<details name="post"${i ? '' : ' open'}><summary>${esc(p.name)}</summary>
+        ${p.fields.map(([label, value], j) => `<div class="paste"><b>${esc(label)}</b><pre>${esc(value)}</pre><button data-copy="${i}.${j}">Copy</button></div>`).join('')}
+        <p class="row">${S.app.about.links[`${p.id}-upload`] ? `<button class="primary" data-link="${esc(p.id)}-upload">Open ${esc(p.name.split(' ')[0])}</button>` : ''}
+          <button data-act="show">Show the file</button>${S.app.mac ? '<button data-act="share" title="AirDrop it to your phone, or send it another way.">Send it to your phone</button>' : ''}</p>
+        <p class="hint">This video is AI-made. ${esc(p.ai)}</p>
+      </details>`).join('')}
     </section>` : ''}
     <section class="block" id="change" hidden></section>
     <section class="block" id="scenes" hidden></section>
@@ -490,6 +500,7 @@ const ACTS = {
     refreshVideo();
   },
   scenes: () => renderScenes(),
+  share: () => ezv.open('share', S.slug),
   closeScenes: () => { $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
   undo: async () => { await tool('ezv_undo', { slug: S.slug }); toast('The script from before the last change is back. Undo again to return to the change.'); refreshVideo(true); },
   render: async () => { await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
@@ -508,6 +519,10 @@ document.addEventListener('click', (e) => {
   else if (d.slug) show('video', d.slug);
   else if (d.link) ezv.open('link', d.link);
   else if (d.fix) fix(d.fix);
+  else if (d.copy) {
+    const [i, j] = d.copy.split('.');
+    ezv.copy(S.v.post.places[i].fields[j][1]).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 2500); });
+  }
   else if (d.idea) { $('#idea').idea.value = d.idea; $('#idea').idea.focus(); shape(); } else if (d.act) Promise.resolve(ACTS[d.act]()).catch(() => {});
   else if (b.id === 'new') show('new');
 });
