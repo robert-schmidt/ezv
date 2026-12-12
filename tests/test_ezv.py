@@ -194,6 +194,8 @@ def test_misheard_take_is_read_again_once(home, monkeypatch):
     w = lambda text: [{"word": x, "start": i, "end": i + 0.5} for i, x in enumerate(text.split())]
     assert engine.heard(["Ten bees made 2 jars."], w("10 bees made two jars")) == 1.0  # digits against words: the same sounds
     assert engine.heard(["Honey never spoils."], w("Money never boils")) < 0.85 and engine.heard(["Hi there."], []) == 0.0
+    said = engine.respell(["And *Maren's* cat knocked it loose.", "Two point five times?"], w('And Merrin\'s cat knocked it loose. 2.5 times?"'))
+    assert [x["word"] for x in said] == ["And", "Maren's", "cat", "knocked", "it", "loose.", "2.5", "times?"]  # the script's spelling; a number as heard
     d, plan = writer.new("v", "explainer", "short", "low", seed=1)
     plan |= {"title": "T", "style": "s", "scenes": [{"show": "card", "text": "x", "say": "Honey never spoils."}]}
     readings = iter(["Money never boils", "Honey never spoils", "never called"])

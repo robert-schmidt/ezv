@@ -702,10 +702,23 @@ def polish_take(mp3, keep, out):
     ff("-i", mp3, "-filter_complex", g, "-ac", "1", "-c:a", "pcm_s16le", out)
 
 
+def respell(says, words):
+    """Captions show the script's spelling, not the transcript's: a heard word that lines up one-to-one with a script word takes its
+    letters and punctuation ('Merrin's' → 'Maren's'). Runs of different length (a number read out in words) stay as heard."""
+    script = [w for s in says for w in spoken(s).split() if tok(w)]
+    idx = [i for i, w in enumerate(words) if w.get("type", "word") == "word" and tok(w["word"])]
+    out = list(words)
+    for tag, a0, a1, b0, b1 in difflib.SequenceMatcher(None, [tok(w) for w in script], [tok(words[i]["word"]) for i in idx], autojunk=False).get_opcodes():
+        if tag in ("equal", "replace") and a1 - a0 == b1 - b0:
+            for a, b in zip(range(a0, a1), range(b0, b1)):
+                out[idx[b]] = words[idx[b]] | {"word": script[a]}
+    return out
+
+
 def take_words(d, plan, take):
     tid = take_id(plan, take)
     f = d / "audio" / (f"{tid}.v{POLISH_V}.json" if polish(plan) else f"{tid}.json")
-    return unpron(plan, json.loads(f.read_text())) if f.exists() else None
+    return respell([s["say"] for s in take], unpron(plan, json.loads(f.read_text()))) if f.exists() else None
 
 
 def voice(d, plan):
