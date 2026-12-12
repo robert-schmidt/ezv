@@ -9,7 +9,8 @@ ezv turns one line into a finished video: script (narration, dialogue, on-screen
 characters, AI clips, openly licensed footage, music, captions and the render. Use the `ezv_*` MCP tools; without them, the
 `ezv` command does the same (`ezv --help`).
 
-1. **Setup.** `ezv_doctor`. A missing key is fixed by the user in a terminal: `ezv init` (never ask for the key in chat).
+1. **Setup.** `ezv_doctor`. A missing key is fixed by the user in a terminal: `ezv login` (signs in with OpenRouter in the
+   browser) or `ezv init` (never ask for the key in chat).
    A missing renderer: `ezv setup`.
 2. **Shape.** Pick the type, format and mode from the request (`ezv_options`). Ask only when it changes the result: the
    budget for medium/high, or who the characters are. Modes: low (cents, drafts), medium (default, ~$1-4 a short), high (up to $15).
@@ -22,6 +23,11 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
 4. **Review before spending on clips.** `ezv_run(stages=["voice","images"])`, look at `out/stills.jpg`, then the rest.
 5. **Follow** with `ezv_status(slug, wait_seconds=…)`; jobs run in the background. Report the video path, length, spend and
    anything the log flagged (`!` lines). `ezv_stop(slug)` ends a job if the user changes their mind; what was made stays cached.
+6. **Change it.** `ezv_revise(slug, change="what the user asked for")` rewrites only the scenes the change touches (or edit the
+   plan with `ezv_plan`). Then `ezv_check`: `left` is the price of the change alone, because everything else is cached. Tell
+   the user that price, then `ezv_run`. `ezv_undo(slug)` takes the last change back, free.
+7. **Post it.** `ezv_post(slug)` gives the title, caption and tags for YouTube, TikTok and Instagram and each upload page. The
+   user uploads it themselves; ezv uploads nothing.
 
 Rules: every video has a hard budget (settings.max_cost) and nothing spends past it. Footage must be openly licensed (CC BY,
 CC0, public domain) or a standard-licence YouTube excerpt of a few seconds, credited; ezv enforces this. Never imitate a real

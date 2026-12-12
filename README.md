@@ -68,7 +68,7 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 
 | ezv needs | For |
 |---|---|
-| An [OpenRouter](https://openrouter.ai) account | every model: the script, voices, pictures, clips, lip-sync. One [key](https://openrouter.ai/keys), pay as you go, no subscription. Every amount ezv shows (credit, estimates, spend) is your own OpenRouter credit; ezv is free and takes nothing. |
+| An [OpenRouter](https://openrouter.ai) account | every model: the script, voices, pictures, clips, lip-sync. You sign in once (`ezv login`), pay as you go, no subscription. Every amount ezv shows (credit, estimates, spend) is your own OpenRouter credit; ezv is free and takes nothing. |
 | Python 3.10+ | ezv itself |
 | [ffmpeg](https://ffmpeg.org) | cutting, mixing and encoding |
 | [Node.js](https://nodejs.org) 18+ | the renderer ([Remotion](https://www.remotion.dev)) |
@@ -76,18 +76,20 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 
 ```bash
 uv tool install git+https://github.com/robert-schmidt/ezv      # or: pipx install git+https://github.com/robert-schmidt/ezv
-ezv init      # your OpenRouter key (hidden prompt, stored 0600 in ~/.config/ezv) and default mode/format/type
+ezv login     # sign in with OpenRouter in the browser: it makes a key for ezv (stored 0600 in ~/.config/ezv), and you can cap what it may spend
+ezv init      # default mode/format/type; or paste a key by hand here instead of `ezv login`
 ezv setup     # installs the renderer (Remotion, ~300 MB) once, in ~/.cache/ezv
 ezv doctor    # checks tools, key, credit, renderer
 ```
 
 Update with `uv tool upgrade ezv-video`. Remove with `uv tool uninstall ezv-video && rm -rf ~/.config/ezv ~/.cache/ezv`.
-`OPENROUTER_API_KEY` in the environment works instead of `ezv init`. `ezv init --deny google/` keeps a model family out of every choice.
+`OPENROUTER_API_KEY` in the environment works instead of signing in. `ezv init --deny google/` keeps a model family out of every choice.
 
 ## The desktop app
 
 For people who would rather not type commands: your videos on the left, one video's story on the right. Type the idea, read
-the script and the price, press Make. There is no ezv account, and the key stays on your computer.
+the script and the price, press Make. Change it afterwards in plain words, or scene by scene, and pay only for what changed.
+There is no ezv account, and the key stays on your computer.
 
 **Download:** the [latest release](https://github.com/robert-schmidt/ezv/releases/latest) has a `.dmg` for Apple silicon and
 for Intel Macs (signed and notarized) and a setup `.exe` for Windows (not code-signed, so SmartScreen asks once: More info → Run
@@ -109,9 +111,19 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
 - **Setup without a terminal:** Settings lists what ezv needs (the command line itself, ffmpeg, Node.js, the editor) and installs
   what it can: ezv through [uv](https://docs.astral.sh/uv/), the rest through Homebrew on a Mac or winget on Windows. Each button
   shows the command it runs.
-- **The key:** pasted once in Settings, handed to `ezv init` and stored by ezv itself (0600). The app keeps no copy.
-- **Money:** the script comes first and costs cents; the price of the video is shown before anything else is spent; every video
-  has a spending limit; a running video can be stopped, and what was made is kept. It is all paid from your own
+- **Sign in with OpenRouter:** one button in Settings opens OpenRouter in your browser. You sign in there (or make an account),
+  choose how much this computer may spend, and come back signed in. It is `ezv login` underneath: OpenRouter makes the key, ezv
+  stores it (0600), and the app never sees it or your password. Pasting a key by hand still works.
+- **Changing a video:** say what to change ("make the opening shorter", "scene 3 at night") or edit the scenes yourself: what
+  each says and shows, with its picture beside it. Only what changed is made again; what that costs is shown first, and Undo
+  takes the change back for free.
+- **Posting:** a finished video comes with what to paste on YouTube, TikTok and Instagram (title, caption, tags, each with a Copy
+  button), a button to the upload page, and on a Mac the share sheet to send the file to your phone. You upload it yourself,
+  signed in as you; ezv touches no account. Uploading for you would need a developer app registered and reviewed by each
+  platform, and for TikTok and Instagram a secret that an open-source program cannot keep.
+- **Money:** nothing is paid for before its price is shown in a question you can refuse: the script, the video, a rewrite, the
+  scenes you changed. Free steps say they are free. Every video has a spending limit; a running video can be stopped, and what
+  was made is kept and never paid for twice. It is all paid from your own
   [OpenRouter](https://openrouter.ai) credit, which the sidebar shows; ezv is free.
 - **Updates:** a new version of the app is downloaded in the background from this repository's releases and installed when you
   press Restart to update, or the next time you quit. Videos being made carry on. The command line is updated on its own, in Settings.
@@ -230,15 +242,19 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `ezv make "<idea>" [shape]` | script + every stage → finished video (`--preview` stops at a half-size preview) | budget |
 | `ezv script "<idea>" [shape]` | research + plan.json + script.md, then a check | cents |
 | `ezv new <slug> [shape]` | an empty plan with settings and dice, to write yourself | free |
-| `ezv check <slug>` | validate the plan, estimate the cost, show the balance | free |
+| `ezv check <slug>` | validate the plan, estimate the cost and what is left to pay, show the balance | free |
+| `ezv revise <slug> "<change>"` | change a written plan by asking in words; scenes it leaves alone stay cached | under a cent, usually |
+| `ezv undo <slug>` | back to the plan before the last change (again: forward) | free |
 | `ezv run <slug> [stages]` | run all or some stages: `sources footage voice images clips music sfx thumbs render cutdowns preview` | budget |
 | `ezv status <slug>` / `ezv list` | progress, spend and outputs / every video in the workdir | free |
+| `ezv post <slug>` | what to paste where when you upload it: title, caption, tags and the upload page for YouTube, TikTok, Instagram | free |
 | `ezv find <query> [--images]` | search openly licensed footage or photos | free |
 | `ezv scout <youtube-url>` | licence + shot list + contact sheets of a YouTube video | free |
 | `ezv roll [shape]` | roll the dice and show the resolved settings | free |
 | `ezv options [modes\|formats\|types\|settings\|voices\|cameras]` | what's available | free |
 | `ezv guide` | the director's guide: workflow and the plan format | free |
-| `ezv init` / `ezv setup` / `ezv doctor` | key and defaults / renderer / health check | free |
+| `ezv login` / `ezv init` | sign in with OpenRouter in the browser / defaults, or a key pasted by hand | free |
+| `ezv setup` / `ezv doctor` | renderer / health check | free |
 | `ezv mcp` / `ezv mcp-config [tool]` | run the MCP server / print its config for a tool | free |
 
 `[shape]` is `-t <type> -f <format> -m <mode>` plus any setting flag (`ezv make --help`).
@@ -288,7 +304,10 @@ flowchart LR
 ## The plan
 
 `plan.json` is the source of truth; `script.md` is the same thing as a readable screenplay. Edit either the plan by hand or
-ask your agent to, then `ezv check` and `ezv run`. Everything is cached by content, so only what changed is paid for again.
+ask your agent to, or say it in words (`ezv revise my-video "make the opening shorter"`), then `ezv check` and `ezv run`.
+Everything is cached by content, so only what changed is paid for again: `ezv check` prints that as `left to pay`. A changed
+line has its paragraph read again, a changed picture is drawn again and its clip with it, and a scene's `redo` makes its
+picture once more from the same words. `ezv undo` takes the last change back.
 The full format is in [`src/ezv/GUIDE.md`](src/ezv/GUIDE.md) (`ezv guide`). A taste:
 
 ```json
@@ -330,7 +349,7 @@ realistic AI visuals where the platform asks (YouTube's "altered or synthetic co
 
 ## Costs
 
-`ezv check <slug>` estimates a plan before anything is paid. Every paid call is checked against the video's `max_cost`
+`ezv check <slug>` estimates a plan before anything is paid, and after an edit what is left to pay. Every paid call is checked against the video's `max_cost`
 first and logged to `cost.log`. Test runs while building ezv (OpenRouter prices, November and December 2026):
 
 | Video | Mode | Length | Cost |
@@ -368,7 +387,7 @@ default `~/.cache/ezv`), `EZV_WORKDIR`.
 
 | Message | Fix |
 |---|---|
-| `No OpenRouter API key` | `ezv init`, or export `OPENROUTER_API_KEY` |
+| `No OpenRouter API key` | `ezv login` (or `ezv init` to paste one, or export `OPENROUTER_API_KEY`) |
 | `budget: … over max_cost` | raise `--max-cost`, pick a cheaper mode, or turn some clip scenes into stills. Nothing made so far is lost |
 | `lip-sync refused by OpenRouter` | OpenRouter reserves a worst-case amount per avatar job; with low credit (under ~$15) it refuses, and the line plays as the animated portrait. Top up, or `--talk still` |
 | `No provider … supports the requested parameter(s)` | the model doesn't take that size or aspect; ezv retries what it can, otherwise pick another `--image-model` / `--video-model` |

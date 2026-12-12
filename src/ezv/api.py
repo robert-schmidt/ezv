@@ -25,7 +25,7 @@ def h(*parts) -> str:
 def key() -> str:
     k = config.api_key()
     if not k:
-        raise SystemExit("No OpenRouter API key: run `ezv init` (or set OPENROUTER_API_KEY). Get one at https://openrouter.ai/keys")
+        raise SystemExit("No OpenRouter API key: run `ezv login` to sign in with OpenRouter in the browser (or `ezv init` to paste a key, or set OPENROUTER_API_KEY)")
     return k
 
 
@@ -60,6 +60,20 @@ def call(path, body=None, raw=False, timeout=600, files=None, tries=5):
                 time.sleep(min(60, 5 * 2 ** attempt))
                 continue
             raise
+
+
+def exchange(code: str, verifier: str) -> str:
+    """The last step of signing in with OpenRouter (OAuth PKCE): the one-time code the browser came back with becomes a key.
+    Only the process that made the verifier can do this. No key is sent with it: there is none yet."""
+    req = urllib.request.Request(API + "/auth/keys", data=json.dumps({"code": code, "code_verifier": verifier, "code_challenge_method": "S256"}).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())["key"]
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"OpenRouter did not accept the sign-in (HTTP {e.code}): {e.read().decode(errors='replace')[:200]}") from None
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
+        raise SystemExit(f"the sign-in could not be finished with OpenRouter: {str(e)[:200]}") from None
 
 
 def save(f: Path, data: bytes):

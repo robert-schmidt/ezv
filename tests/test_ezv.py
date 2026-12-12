@@ -448,3 +448,37 @@ def test_what_to_paste_where_when_posting(home, monkeypatch):
     assert dict(yt["fields"])["Tags"] == "octopus hearts, sea, sea, !!" and dict(yt["fields"])["Description"].endswith("#octopushearts #sea")
     assert dict(tt["fields"])["Caption"] == "T" * 120 + "\n\nWhat it is about.\n\n#octopushearts #sea" and len(dict(ig["fields"])["Caption"]) <= 2200
     assert all(x["upload"].startswith("https://") and x["ai"] for x in p["places"]) and p["video"].endswith("out/video.mp4")
+
+
+def test_signing_in_with_openrouter_stores_a_key_nobody_saw(home, monkeypatch, capsys):
+    import base64, hashlib, http.client, io, threading, time, urllib.parse
+    from ezv import setup
+    sent = []
+
+    def exchange(req, timeout=None):  # OpenRouter's side of the last step
+        sent.append(req)
+        return io.BytesIO(json.dumps({"key": "sk-or-v1-made-by-openrouter"}).encode())
+    monkeypatch.setattr(api.urllib.request, "urlopen", exchange)
+    t = threading.Thread(target=setup.login, kwargs={"browser": False, "wait": 20})
+    t.start()
+    said = ""
+    while "sign in at: " not in said:
+        time.sleep(0.05)
+        said += capsys.readouterr().out
+    url = urllib.parse.urlsplit(said.split("sign in at: ")[1].split()[0])
+    q = dict(urllib.parse.parse_qsl(url.query))
+    back = urllib.parse.urlsplit(q["callback_url"])
+    assert url.netloc == "openrouter.ai" and url.path == "/auth" and q["code_challenge_method"] == "S256" and back.hostname == "localhost"
+
+    def get(path):
+        c = http.client.HTTPConnection("127.0.0.1", back.port, timeout=5)
+        c.request("GET", path)
+        return c.getresponse().status
+    assert get("/callback?code=stolen&state=someone-elses") == 400 and get("/elsewhere?code=x&state=" + q["state"]) == 400 and t.is_alive()
+    assert get(f"/callback?code=the-code&state={q['state']}") == 200
+    t.join(10)
+    assert config.load()["openrouter_api_key"] == "sk-or-v1-made-by-openrouter" and oct(config.path().stat().st_mode)[-3:] == "600"
+    body = json.loads(sent[0].data)
+    assert sent[0].full_url == "https://openrouter.ai/api/v1/auth/keys" and body["code"] == "the-code" and not sent[0].has_header("Authorization")
+    assert base64.urlsafe_b64encode(hashlib.sha256(body["code_verifier"].encode()).digest()).rstrip(b"=").decode() == q["code_challenge"]
+    assert "sk-or-v1" not in said + capsys.readouterr().out  # the key is stored, never shown

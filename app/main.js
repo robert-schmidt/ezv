@@ -20,7 +20,7 @@ const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', 
 const PAGE = new Set(['index.html', 'app.css', 'app.js']);
 const INSTALL = 'ezv-video @ https://github.com/robert-schmidt/ezv/archive/refs/heads/main.zip';  // no git needed
 
-let win, ezv, cli, PATH = process.env.PATH || '';
+let win, ezv, cli, signin, PATH = process.env.PATH || '';  // signin: the `ezv login` that is waiting for the browser
 let update = { state: 'off' }, updater = null;  // off: a development copy, which does not update itself
 const asked = [];  // tests only: every question the app put to the person, answered yes unless asked.refuse is set
 
@@ -86,16 +86,18 @@ function connect() {
   ezv.ready.catch(() => {});  // a failed start shows up on the first call
 }
 
-// run a command to its end, its output going line by line to the window; `input` is written to stdin (the key travels there)
-function run(cmd, args, input) {
+// run a command to its end, its output going line by line to the window; `input` is written to stdin (the key travels there);
+// `tap` is handed the process, then each line
+function run(cmd, args, input, tap = () => {}) {
   return new Promise((done) => {
     const p = spawn(cmd, args, { env: env(), cwd: os.homedir(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    tap(p);
     let tail = '', part = '';
     const say = (b) => {
       tail = (tail + b).slice(-2000);
       const lines = (part + b).split(/\r?\n/);
       part = lines.pop();
-      for (const line of lines) if (line.trim()) win?.webContents.send('log', line);
+      for (const line of lines) if (line.trim()) { tap(p, line); win?.webContents.send('log', line); }
     };
     p.stdout.on('data', say);
     p.stderr.on('data', say);
@@ -168,6 +170,16 @@ const handlers = {
     if (!/^\S{16,}$/.test(key)) return { ok: false, error: 'That does not look like a key.' };
     return run(cli, ['init', '--key', '-'], key);
   },
+  // Sign in with OpenRouter: `ezv login` opens OpenRouter's page in the browser, waits for the answer on this computer and stores
+  // the key OpenRouter makes. The app never sees the key or a password. Tests get the address instead of an open browser.
+  async login() {
+    if (signin) return { ok: false, error: 'A sign-in is already waiting in your browser.' };
+    const test = process.env.EZV_APP_DRIVE && !app.isPackaged;
+    const r = await run(cli, ['login', ...(test ? ['--no-browser'] : [])], null, (p, line) => { signin = p; if (test && line?.startsWith('sign in at: ')) asked.login = line.slice(12); });
+    signin = null;
+    return r;
+  },
+  cancelLogin() { signin?.kill(); return true; },
   defaults: ({ mode, format, type }) => run(cli, ['init', '--mode', String(mode), '--format', String(format), '--type', String(type)]),
   async chooseFolder() {
     const r = await dialog.showOpenDialog(win, { title: 'Where videos are kept', defaultPath: workdir(), properties: ['openDirectory', 'createDirectory'] });
@@ -277,4 +289,4 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('quit', () => ezv?.stop());  // running videos carry on: they are the CLI's own processes, and the list finds them again
+app.on('quit', () => { signin?.kill(); ezv?.stop(); });  // running videos carry on: they are the CLI's own processes, and the list finds them again

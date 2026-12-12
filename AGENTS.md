@@ -5,11 +5,15 @@
 Copy this section into your project's AGENTS.md if your tool has no MCP support; otherwise the `ezv_*` MCP tools carry
 the same instructions.
 
-- `ezv doctor` first. If the key is missing, the user runs `ezv init` in their terminal; never ask for or handle the key.
+- `ezv doctor` first. If the key is missing, the user runs `ezv login` (signs in with OpenRouter in the browser) or `ezv init` in
+  their terminal; never ask for or handle the key.
 - `ezv options` lists modes, formats, types and settings. `ezv guide` is the plan format.
 - Fast: `ezv make "<idea>" -t <type> -f <format> -m <mode> [--length N --max-cost N --set key=value]`.
 - Careful: `ezv script "<idea>" …` → read `ezv-videos/<slug>/script.md` (the argument first, then the scenes) → edit `plan.json` → `ezv check <slug>` (shows the
   cost estimate: tell the user before medium/high runs) → `ezv run <slug> voice images` → look at `out/stills.jpg` → `ezv run <slug>`.
+- Changing a video that exists: `ezv revise <slug> "<what to change>"` (or edit `plan.json`), then `ezv check <slug>`: `left to pay`
+  is the price of the change alone, tell the user before `ezv run <slug>`. `ezv undo <slug>` takes the last change back.
+- `ezv post <slug>` prints what to paste where when the user uploads the video themselves; ezv uploads nothing.
 - Long commands print one line per stage; `ezv status <slug>` shows progress and spend.
 - Budgets are hard (`max_cost`); a `budget:` error means raise it or pick a cheaper mode, nothing made so far is lost.
 - Writing a plan yourself: `logic` and `beats` first, every scene names its `beat`; recurring locations go in `places`; then
@@ -23,6 +27,7 @@ the same instructions.
   timeline, render), `sources.py` (footage search and licence rules), `api.py` (OpenRouter, budget), `remotion/` (the template).
 - `app/`: the desktop app (Electron, plain JS, no bundler). `main.js` is the only code that touches the machine; `mcp.js` speaks to
   `ezv mcp`; `app.js` is the page. It holds no video logic: a button is an MCP tool call, so new behaviour goes in the CLI first.
+  Nothing is paid for before the app has said its price in a question the person can refuse (`pay()` in `app.js`); keep it that way.
   `cd app && npm test` drives the real window against the real CLI on a copy of a finished video, without spending.
 - Releases: a GitHub Release is always an app release, tagged `app-vX.Y.Z` and carrying everything `npm run dist` wrote for both
   systems (dmg, zip, exe, blockmaps, `latest-mac.yml`, `latest.yml`): installed apps read the latest release to update themselves.

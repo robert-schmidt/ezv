@@ -37,7 +37,7 @@ module.exports = async (win, app, asked) => {
       return app.exit(0);
     }
     await until('the first screen', `document.querySelector('.start h1')`);
-    ok((await text('.notice p')).includes('OpenRouter key'), 'without a key the first screen says so and offers setup');
+    ok((await text('.notice p')).includes('not signed in to OpenRouter'), 'before signing in the first screen says so and offers setup');
     ok(await js(`return document.querySelector('#idea textarea').disabled`), 'and nothing can be started');
     await shot('1-first-run');
 
@@ -57,8 +57,22 @@ module.exports = async (win, app, asked) => {
     await until('settings', `document.querySelector('.needs')`);
     ok(await js(`return document.querySelectorAll('.needs li.ok').length`) >= 4, 'settings list what ezv needs and what is there');
     const needs = (cls) => js(`return [...document.querySelectorAll('.needs li${cls}')].find((li) => li.querySelector('b').textContent === 'OpenRouter')?.textContent || ''`);
-    ok((await needs('.miss')).includes('Get a key'), 'OpenRouter is listed with the other things ezv needs, and a key is what is missing');
+    ok((await needs('.miss')).includes('Sign in'), 'OpenRouter is listed with the other things ezv needs, and signing in is what is missing');
     await shot('6-settings');
+
+    // sign in with OpenRouter: the browser comes back to this computer with a code that only the waiting `ezv login` can use
+    await click('#signin [data-act=login]');
+    await until('the sign-in to wait for the browser', `document.querySelector('#signin .live')`);
+    for (const t = Date.now(); !asked.login; await sleep(200)) if (Date.now() - t > 15000) throw new Error('no sign-in address');
+    const auth = new URL(asked.login), back = new URL(auth.searchParams.get('callback_url'));
+    ok(auth.origin === 'https://openrouter.ai' && auth.pathname === '/auth' && auth.searchParams.get('code_challenge_method') === 'S256' && back.hostname === 'localhost', `Sign in opens OpenRouter's own page, which answers to this computer only: ${auth.origin}${auth.pathname} → ${back.origin}`);
+    await shot('6a-signing-in');
+    const wrong = await fetch(`http://127.0.0.1:${back.port}/callback?code=x&state=not-ours`);
+    ok(wrong.status === 400 && await js(`return !!document.querySelector('#signin .live')`), 'an answer that is not to our question is refused, and the app keeps waiting');
+    await fetch(`http://127.0.0.1:${back.port}/callback?code=not-a-real-code&state=${auth.searchParams.get('state')}`);
+    await until('OpenRouter to refuse a made-up code', `/Not signed in/.test(document.querySelector('#toast').textContent) && !document.querySelector('#signin .live')`, 60000);
+    ok((await needs('.miss')).includes('Sign in'), `a code OpenRouter does not know signs nobody in: ${(await text('#toast')).slice(0, 90)}`);
+    await js(`document.querySelector('#key').closest('details').open = true`);
     await js(`const f = document.querySelector('#key'); f.key.value = 'sk-or-v1-not-a-real-key-000000000000'; f.requestSubmit()`);
     await until('the key to be saved', `document.querySelector('#key input')?.placeholder.startsWith('Paste a new')`, 40000);
     ok(true, 'a key is saved through ezv init');

@@ -22,8 +22,8 @@ const NEEDS = [  // [doctor keys, name, what it is for, fix name]
 
 // the commonest failures in plain words; the CLI's own line is always shown under them
 const HINTS = [
-  [/No OpenRouter API key/, 'There is no OpenRouter key yet. Add one in Settings.'],
-  [/HTTP 401/, 'OpenRouter did not accept the key. Paste it again in Settings.'],
+  [/No OpenRouter API key/, 'ezv is not signed in to OpenRouter yet. Sign in under Settings.'],
+  [/HTTP 401/, 'OpenRouter did not accept the key. Sign in again under Settings.'],
   [/HTTP 402|balance \$/, 'OpenRouter says there is not enough credit for this. Top up, then carry on.'],
   [/^budget|max_cost/, 'This would cost more than the spending limit. Raise the limit or pick a lower quality.'],
 ];
@@ -57,7 +57,7 @@ function problems() {
   if (!S.app.cli) return ['The ezv command line is not installed.'];
   if (!S.doctor) return ['The ezv command line did not answer.'];
   const out = NEEDS.filter(([keys, , , fix]) => fix !== 'yt-dlp' && keys.some((k) => S.doctor[k] !== 'ok')).map(([, name]) => `${name} is missing.`);
-  if (S.doctor.key !== 'set') out.push('There is no OpenRouter key yet.');
+  if (S.doctor.key !== 'set') out.push('ezv is not signed in to OpenRouter yet.');
   return out;
 }
 
@@ -417,9 +417,9 @@ function renderSettings() {
   const paid = /^ok, /.test(d.openrouter || ''), refused = /401/.test(d.openrouter || '');
   const openrouter = `<li class="${paid ? 'ok' : 'miss'}"><b>OpenRouter</b><span>${
     paid ? `pays for every model: ${esc(d.openrouter.slice(4))}`
-    : refused ? 'does not accept the key below' : d.key === 'set' ? 'a key is set; its credit could not be read just now'
-    : 'the account every model is paid from: one key, pay as you go, no subscription'}</span>${
-    paid ? '<button class="quiet" data-link="credit">Add credit</button>' : '<button data-link="keys">Get a key</button>'}</li>`;
+    : refused ? 'does not accept the key this computer holds' : d.key === 'set' ? 'signed in; the credit could not be read just now'
+    : 'the account every model is paid from: pay as you go, no subscription'}</span>${
+    paid ? '<button class="quiet" data-link="credit">Add credit</button>' : `<button data-act="login"${S.signin ? ' disabled' : ''}>Sign in</button>`}</li>`;
   const select = (name, items) => `<label>${cap(name === 'type' ? 'kind' : name === 'format' ? 'shape' : 'quality')}<select name="${name}">${Object.keys(items).map((k) =>
     `<option value="${esc(k)}"${k === o.defaults[name] ? ' selected' : ''}>${esc(cap(k))}</option>`).join('')}</select></label>`;
   main.innerHTML = `<div class="sheet-view">
@@ -433,13 +433,16 @@ function renderSettings() {
       </ul>
       <pre id="fixlog" hidden></pre>
     </section>
-    ${a.cli ? `<section><h2>OpenRouter key</h2>
-      <p>${d.key !== 'set' ? 'Make a key on OpenRouter, add a few dollars of credit there, and paste the key here.'
-        : paid ? 'A key is set and OpenRouter accepts it.'
-        : refused ? '<b class="warn">A key is set, but OpenRouter does not accept it.</b> Paste it again.' : 'A key is set. Its credit could not be read just now.'}
-        The key is stored on this computer by ezv and sent only to openrouter.ai.</p>
-      <form id="key" class="row"><input name="key" type="password" autocomplete="off" placeholder="${d.key === 'set' ? 'Paste a new key to replace it' : 'Paste your key'}" aria-label="OpenRouter key">
-        <button>Save</button><button type="button" class="quiet" data-link="keys">Get a key</button></form>
+    ${a.cli ? `<section><h2>Your OpenRouter account</h2>
+      <p>${d.key !== 'set' ? 'ezv pays every model from your own OpenRouter credit. Sign in, or make an account, in your browser: you choose there how much this computer may spend, and ezv never sees your password.'
+        : paid ? 'This computer is signed in and OpenRouter accepts its key.'
+        : refused ? '<b class="warn">This computer holds a key that OpenRouter does not accept.</b> Sign in again.' : 'This computer is signed in. The credit could not be read just now.'}
+        The key OpenRouter makes is stored on this computer by ezv and sent only to openrouter.ai.</p>
+      <p class="row" id="signin">${S.signin ? '<span class="live">Waiting for you in the browser</span><button data-act="cancelLogin">Cancel</button>'
+        : `<button class="${d.key === 'set' ? '' : 'primary'}" data-act="login">${d.key === 'set' ? 'Sign in again' : 'Sign in with OpenRouter'}</button>${paid ? '<button class="quiet" data-link="credit">Add credit</button>' : ''}`}</p>
+      <details${S.keyOpen ? ' open' : ''}><summary>Paste a key instead</summary>
+        <form id="key" class="row"><input name="key" type="password" autocomplete="off" placeholder="${d.key === 'set' ? 'Paste a new key to replace it' : 'Paste your key'}" aria-label="OpenRouter key">
+          <button>Save</button><button type="button" class="quiet" data-link="keys">Make a key by hand</button></form></details>
     </section>` : ''}
     ${o ? `<section><h2>New videos start as</h2><form id="defaults" class="shape">${select('type', o.types)}${select('format', o.formats)}${select('mode', o.modes)}</form></section>` : ''}
     <section><h2>Where videos are kept</h2>
@@ -502,6 +505,17 @@ const ACTS = {
   scenes: () => renderScenes(),
   share: () => ezv.open('share', S.slug),
   closeScenes: () => { $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
+  login: async () => {
+    if (S.signin) return;
+    S.signin = true;
+    if (S.view === 'settings') renderSettings();
+    const r = await ezv.login();
+    S.signin = false;
+    if (r.ok) await reload();
+    if (S.view === 'settings') renderSettings();
+    toast(r.ok ? 'Signed in. OpenRouter made a key for ezv on this computer.' : `Not signed in. ${r.error || ''}`);
+  },
+  cancelLogin: () => ezv.cancelLogin(),
   undo: async () => { await tool('ezv_undo', { slug: S.slug }); toast('The script from before the last change is back. Undo again to return to the change.'); refreshVideo(true); },
   render: async () => { await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
   stop: async () => { await tool('ezv_stop', { slug: S.slug }); refreshVideo(); },
@@ -545,6 +559,7 @@ document.addEventListener('submit', async (e) => {
     const r = await ezv.setKey(f.key.value);
     f.key.value = '';
     if (!r.ok) return toast(r.error);
+    S.keyOpen = true;
     await reload();
     renderSettings();
     toast('Key saved.');

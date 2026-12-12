@@ -87,6 +87,8 @@ def main(argv=None):
     x.add_argument("--key", help="OpenRouter API key; '-' reads it from stdin (else asked, hidden, or $OPENROUTER_API_KEY)")
     x.add_argument("--mode"), x.add_argument("--format"), x.add_argument("--type"), x.add_argument("--workdir")
     x.add_argument("--deny", help="comma-separated model id prefixes never to use, e.g. google/")
+    x = sub.add_parser("login", help="sign in with OpenRouter in the browser (instead of pasting a key)")
+    x.add_argument("--no-browser", action="store_true", help="print the address instead of opening it")
     sub.add_parser("setup", help="install the renderer (Remotion, one time)")
     sub.add_parser("doctor", help="check tools, key, credit and renderer")
     x = sub.add_parser("options", help="modes, formats, types, settings, voices, cameras")
@@ -130,6 +132,9 @@ def main(argv=None):
         from . import setup
         setup.init(a.key, a.mode, a.format, a.type, a.workdir, a.deny)
         print("next: `ezv setup` (renderer), then `ezv make \"your idea\" --mode low`")
+    elif a.cmd == "login":
+        from . import setup
+        setup.login(browser=not a.no_browser)
     elif a.cmd == "setup":
         from . import setup
         print("renderer ✓", setup.ensure_remotion())
