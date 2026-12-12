@@ -205,3 +205,19 @@ def test_misheard_take_is_read_again_once(home, monkeypatch):
     assert json.loads((d / "audio" / f"{tid}.json").read_text())[0]["word"] == "Honey" and (d / "audio" / f"{tid}.retake").exists()
     engine.voice(d, plan)  # the take is cut: nothing is read a third time
     assert next(readings) == "never called"
+
+
+def test_a_bad_still_is_drawn_again_before_its_clip(home, monkeypatch):
+    d, plan = writer.new("g", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "video", "say": "One.", "prompt": "a jar", "action": "honey drips"},
+                                                     {"show": "image", "say": "Two.", "prompt": "a comb"}]}
+    img = engine.img_path(d, plan, plan["scenes"][0])
+    api.save(img, b"first")
+    looks, draws = [], []
+    monkeypatch.setattr(engine.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": b"jpg"})())
+    monkeypatch.setattr(api, "chat", lambda *a, **k: looks.append(1) or '{"problems": ["six fingers"]}')
+    monkeypatch.setattr(engine, "draw", lambda d, plan, s: draws.append(s) or api.save(engine.img_path(d, plan, s), b"second"))
+    monkeypatch.setattr(engine, "strip", lambda d, plan: None)
+    engine.gate(d, plan, plan["scenes"])  # the image scene costs nothing to show: only the one that becomes a clip is looked at
+    engine.gate(d, plan, plan["scenes"])
+    assert (len(looks), len(draws), img.read_bytes()) == (1, 1, b"second") and json.loads(img.with_suffix(".qa.json").read_text()) == ["six fingers"]

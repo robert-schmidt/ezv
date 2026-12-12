@@ -799,6 +799,67 @@ def image_prompt(plan, s):
     return f"{same}{s['prompt']}.{shot}{where}{after} {style(plan)}. {frame_words}{NO_TEXT}"
 
 
+def draw(d, plan, s):
+    """A scene's still, with the pictures that keep it consistent: its cast's portraits, its place, the still it follows."""
+    r = ref_of(plan, s)
+    gen(d, plan, image_prompt(plan, s), img_path(d, plan, s), refs=[char_path(d, plan, c) for c in cast_of(s) if c in characters(plan)]
+        + ([place_path(d, plan, s["place"])] if place_of(plan, s) else []) + ([img_path(d, plan, r)] if r else []))
+
+
+def strip(d, plan):
+    """out/stills.jpg: every still in scene order, then the characters and places, to look over before any clip money is spent."""
+    f = [img_path(d, plan, s) for s in plan["scenes"] if s.get("show") in DRAWN] + [char_path(d, plan, c) for c in characters(plan)] \
+        + [place_path(d, plan, p) for p in places(plan)]
+    f = [x for x in dict.fromkeys(f) if x.exists()][:24]
+    if f:
+        (d / "out").mkdir(exist_ok=True)
+        ff(*sum((["-i", x] for x in f), []), "-filter_complex",
+           "".join(f"[{i}]scale=-2:270,setsar=1[v{i}];" for i in range(len(f))) + "".join(f"[v{i}]" for i in range(len(f))) + f"hstack={len(f)}"
+           if len(f) > 1 else "[0]scale=-2:270", d / "out" / "stills.jpg")
+
+
+GATE = ("This still is about to be animated by an AI video model, which costs many times what the still did. It was drawn from this brief:\n{brief}\n\n"
+        "List only defects a viewer would notice at a glance: the wrong subject or a missing one, malformed faces, hands or limbs, garbled or unasked-for "
+        "text or logos, a composition that cannot be read{talk}. Style and taste are not defects. "
+        'Return only JSON: {{"problems": ["short and concrete"]}}, with an empty list if it is fine.')
+
+
+def gate(d, plan, todo):
+    """Before a still is paid to move (image-to-video, lip-sync), the writer model looks at it against its brief (settings.gate). One with
+    defects is drawn again, once, from the same prompt and references: a new draw fixes what a reworded prompt does not. The verdict is
+    kept beside the still, so nothing is looked at twice. A model that takes no pictures, or no budget, skips the look."""
+    st, redrawn = S(plan), []
+
+    def one(s):
+        img = img_path(d, plan, s)
+        qa = img.with_suffix(".qa.json")
+        if s.get("file") or qa.exists() or not img.exists():
+            return
+        small = subprocess.run(["ffmpeg", "-v", "error", "-i", str(img), "-vf", "scale=768:768:force_original_aspect_ratio=decrease", "-q:v", "4", "-f", "mjpeg", "-"],
+                               capture_output=True, check=True).stdout
+        ask = GATE.format(brief=image_prompt(plan, s), talk=", a face hidden, turned away or too small to lip-sync" if s["show"] == "talk" else "")
+        try:
+            text = api.chat(d, st["llm"], [{"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {
+                "url": "data:image/jpeg;base64," + base64.b64encode(small).decode()}}]}], st["max_cost"], est=0.01, what="gate")
+            problems = [str(x) for x in json.loads(text[text.find("{"):text.rfind("}") + 1]).get("problems") or []]
+        except (RuntimeError, ValueError, AttributeError) as e:
+            return print(f"  ! still not looked at ({str(e)[:90]})")
+        if problems:
+            print(f"  scene {next(i for i, x in enumerate(plan['scenes']) if x is s)}: still drawn again ({'; '.join(problems)[:140]})")
+            old = img.rename(img.with_suffix(".old"))
+            try:
+                draw(d, plan, s)
+                old.unlink()
+                redrawn.append(s)
+            except RuntimeError as e:  # no second draw: the first one stands
+                old.rename(img)
+                print(f"  ! not drawn again: {str(e)[:90]}")
+        save(qa, json.dumps(problems).encode())
+    pmap(one, list({img_path(d, plan, s): s for s in todo if s["show"] in ("video", "talk")}.values()))
+    if redrawn:
+        strip(d, plan)
+
+
 def images(d, plan):
     from . import sources
     for s in plan["scenes"]:  # 'photo': a real, openly licensed photo found by search instead of a generated still
@@ -813,21 +874,12 @@ def images(d, plan):
     sets = [p for p in pl if any(s.get("place") == p and s.get("show") in DRAWN + ("t2v",) for s in plan["scenes"])]
     pmap(lambda p: gen(d, plan, f"The location, empty, nobody in it: {pl[p]['look']}. Wide view, the whole place visible. {style(plan)}.{NO_TEXT}", place_path(d, plan, p)), sets)
     stills = list({img_path(d, plan, s): s for s in plan["scenes"] if s.get("show") in DRAWN and not s.get("file")}.values())
-    refs = lambda s, r: [char_path(d, plan, c) for c in cast_of(s) if c in chars] + ([place_path(d, plan, s["place"])] if place_of(plan, s) else []) + ([img_path(d, plan, r)] if r else [])
-    one = lambda s: gen(d, plan, image_prompt(plan, s), img_path(d, plan, s), refs=refs(s, ref_of(plan, s)))
     todo = stills
     while todo:  # a still is drawn after the one it follows, so the subject stays the same
         ready = [s for s in todo if not (r := ref_of(plan, s)) or img_path(d, plan, r).exists()] or todo
-        pmap(one, ready)
+        pmap(lambda s: draw(d, plan, s), ready)
         todo = [s for s in todo if not any(s is x for x in ready)]
-    f = [img_path(d, plan, s) for s in plan["scenes"] if s.get("show") in DRAWN] + [char_path(d, plan, c) for c in chars] + [place_path(d, plan, p) for p in sets]
-    if f:  # QA strip of every still in scene order, before any clip money is spent
-        (d / "out").mkdir(exist_ok=True)
-        f = list(dict.fromkeys(f))[:24]
-        th = 270
-        ff(*sum((["-i", x] for x in f), []), "-filter_complex",
-           "".join(f"[{i}]scale=-2:{th},setsar=1[v{i}];" for i in range(len(f))) + "".join(f"[v{i}]" for i in range(len(f))) + f"hstack={len(f)}"
-           if len(f) > 1 else f"[0]scale=-2:{th}", d / "out" / "stills.jpg")
+    strip(d, plan)
     print(f"images ✓ {len(stills)} stills, {len(chars)} characters, {len(sets)} places → out/stills.jpg")
 
 
@@ -877,6 +929,8 @@ def clips(d, plan):
     todo = [s for s in plan["scenes"] if s.get("show") in ("video", "t2v") or is_lipsync(plan, s)]
     if not todo:
         return
+    if st.get("gate"):
+        gate(d, plan, [s for s in todo if not clip_path(d, plan, s).exists()])
     todo = list({clip_path(d, plan, s): s for s in sorted(todo, key=lambda s: scene_secs(d, plan, s))}.values())
     caps = api.model("video", st["video_model"])
     usd_s = api.video_usd_s(caps, st["video_res"]) or 0.12
