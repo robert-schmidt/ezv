@@ -58,7 +58,7 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 
 ## Contents
 
-[Examples](#made-with-ezv) · [Install](#install) · [Use it from your AI tool](#use-it-from-your-ai-tool) · [Modes, formats, types](#modes-formats-types) ·
+[Examples](#made-with-ezv) · [Install](#install) · [Desktop app](#the-desktop-app) · [Use it from your AI tool](#use-it-from-your-ai-tool) · [Modes, formats, types](#modes-formats-types) ·
 [Settings](#every-setting) · [Commands](#commands) · [How a video is made](#how-a-video-is-made) · [The plan](#the-plan) ·
 [Footage and licences](#footage-and-licences) · [Costs](#costs) · [Configuration](#configuration) ·
 [Troubleshooting](#troubleshooting) · [Development](#development)
@@ -77,6 +77,41 @@ ezv doctor    # checks tools, key, credit, renderer
 
 Update with `uv tool upgrade ezv-video`. Remove with `uv tool uninstall ezv-video && rm -rf ~/.config/ezv ~/.cache/ezv`.
 `OPENROUTER_API_KEY` in the environment works instead of `ezv init`. `ezv init --deny google/` keeps a model family out of every choice.
+
+## The desktop app
+
+For people who would rather not type commands: your videos on the left, one video's story on the right. Type the idea, read
+the script and the price, press Make. There is no account, and the key stays on your computer.
+
+<p align="center"><img src="docs/app-new.jpg" width="100%" alt="The ezv app: a field asking what the video should be about, with kind, shape, quality, length and a spending limit under it"></p>
+
+<table>
+<tr>
+<td width="33%"><img src="docs/app-writing.jpg" alt="A video being made: seven steps shown as frames on a strip of film, the current one lit"></td>
+<td width="33%"><img src="docs/app-script.jpg" alt="The script shown as a screenplay page: the argument, scene headings, action lines and each speaker's line"></td>
+<td width="33%"><img src="docs/app-video.jpg" alt="The finished video playing inside the app, with buttons to show the file and to edit it again"></td>
+</tr>
+</table>
+
+The app holds no video logic of its own. Every button is a call to `ezv mcp`, the same server AI tools use, so the app and the
+command line always agree and updating ezv (Settings → Update, or `uv tool upgrade ezv-video`) updates what the app can do.
+
+- **Setup without a terminal:** Settings lists what ezv needs (the command line itself, ffmpeg, Node.js, the editor) and installs
+  what it can: ezv through [uv](https://docs.astral.sh/uv/), the rest through Homebrew on a Mac or winget on Windows. Each button
+  shows the command it runs.
+- **The key:** pasted once in Settings, handed to `ezv init` and stored by ezv itself (0600). The app keeps no copy.
+- **Money:** the script comes first and costs cents; the price of the video is shown before anything else is spent; every video
+  has a spending limit; a running video can be stopped, and what was made is kept.
+
+```bash
+cd app && npm install
+npm start          # run it
+npm test           # drives the real window against the real CLI on a copy of a finished video; spends nothing
+npm run dist       # installers in app/dist: a dmg for Apple and Intel Macs, a setup .exe for Windows (npm run dist -- --win)
+```
+
+On a Mac with a Developer ID certificate in the keychain the build is signed with it, and notarized when `APPLE_KEYCHAIN_PROFILE`
+names a `notarytool` profile. The Windows installer is not code-signed, so SmartScreen asks once (More info → Run anyway).
 
 ## Use it from your AI tool
 

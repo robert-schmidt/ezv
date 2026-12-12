@@ -21,6 +21,9 @@ the same instructions.
 - `src/ezv/`: `cli.py` (commands), `mcp_server.py` (MCP tools; long jobs are detached `ezv` processes), `presets.py`
   (modes, formats, settings), `dice.py` + `templates/` (types), `writer.py` (idea → plan), `engine.py` (stages, check,
   timeline, render), `sources.py` (footage search and licence rules), `api.py` (OpenRouter, budget), `remotion/` (the template).
+- `app/`: the desktop app (Electron, plain JS, no bundler). `main.js` is the only code that touches the machine; `mcp.js` speaks to
+  `ezv mcp`; `app.js` is the page. It holds no video logic: a button is an MCP tool call, so new behaviour goes in the CLI first.
+  `cd app && npm test` drives the real window against the real CLI on a copy of a finished video, without spending.
 - Offline tests: `.venv/bin/pytest`. Never spend in tests; e2e runs are manual (`ezv make … -m low`).
 - The API key only goes to openrouter.ai (`api.call` adds it only for that host). Keep it that way.
 - Stdlib first; a new dependency needs a reason.

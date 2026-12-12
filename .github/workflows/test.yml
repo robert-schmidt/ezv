@@ -12,3 +12,4 @@ jobs:
       - run: uv venv -p ${{ matrix.python }} && uv pip install -e ".[test]"
       - run: .venv/bin/pytest -q
       - run: .venv/bin/ezv --version && .venv/bin/ezv options > /dev/null
+      - run: EZV=$PWD/.venv/bin/ezv node app/test/bridge.mjs   # the desktop app's line to `ezv mcp`

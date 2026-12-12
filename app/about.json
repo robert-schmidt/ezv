@@ -1,0 +1,15 @@
+{
+  "links": {
+    "repo": "https://github.com/robert-schmidt/ezv",
+    "licence": "https://github.com/robert-schmidt/ezv/blob/main/LICENSE",
+    "issues": "https://github.com/robert-schmidt/ezv/issues",
+    "keys": "https://openrouter.ai/keys",
+    "credit": "https://openrouter.ai/settings/credits",
+    "ffmpeg": "https://ffmpeg.org/download.html",
+    "node": "https://nodejs.org/en/download",
+    "yt-dlp": "https://github.com/yt-dlp/yt-dlp#installation",
+    "uv": "https://docs.astral.sh/uv/getting-started/installation/",
+    "brew": "https://brew.sh"
+  },
+  "donate": []
+}

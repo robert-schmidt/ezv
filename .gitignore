@@ -3,6 +3,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 build/
+!app/build/
 dist/
 node_modules/
 ezv-videos/

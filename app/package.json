@@ -1,0 +1,64 @@
+{
+  "name": "ezv-app",
+  "productName": "ezv",
+  "version": "0.1.0",
+  "description": "ezv for the desktop: one line in, a finished video out. A window onto the ezv command line.",
+  "author": "Robert Schmidt",
+  "license": "MIT",
+  "homepage": "https://github.com/robert-schmidt/ezv",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/bridge.mjs && node test/e2e.mjs",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "44.5.1",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "dev.robertschmidt.ezv",
+    "productName": "ezv",
+    "files": [
+      "main.js",
+      "mcp.js",
+      "preload.js",
+      "index.html",
+      "app.css",
+      "app.js",
+      "about.json"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "mac": {
+      "category": "public.app-category.video",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "artifactName": "ezv-${version}-${os}-${arch}.${ext}"
+  }
+}

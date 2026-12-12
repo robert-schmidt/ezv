@@ -21,7 +21,7 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
    read before you run.
 4. **Review before spending on clips.** `ezv_run(stages=["voice","images"])`, look at `out/stills.jpg`, then the rest.
 5. **Follow** with `ezv_status(slug, wait_seconds=…)`; jobs run in the background. Report the video path, length, spend and
-   anything the log flagged (`!` lines).
+   anything the log flagged (`!` lines). `ezv_stop(slug)` ends a job if the user changes their mind; what was made stays cached.
 
 Rules: every video has a hard budget (settings.max_cost) and nothing spends past it. Footage must be openly licensed (CC BY,
 CC0, public domain) or a standard-licence YouTube excerpt of a few seconds, credited; ezv enforces this. Never imitate a real

@@ -1,0 +1,39 @@
+// The app, end to end, against the real CLI, without spending: node test/e2e.mjs <a finished video's folder>
+// (default: the newest test video of this repo). Screenshots land in $EZV_APP_SHOTS or a temp folder.
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const here = path.dirname(new URL(import.meta.url).pathname);
+const video = path.resolve(process.argv[2] || path.join(here, '../../ezv-videos/test-2026-12-12-octopus'));
+if (!fs.existsSync(path.join(video, 'out/video.mp4'))) { console.log(`skipped: no finished video at ${video}`); process.exit(0); }
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ezv-app-e2e-'));
+const shots = process.env.EZV_APP_SHOTS || path.join(tmp, 'shots');
+fs.mkdirSync(shots, { recursive: true });
+fs.mkdirSync(path.join(tmp, 'data'));
+fs.cpSync(video, path.join(tmp, 'videos', 'octopus'), { recursive: true });  // a copy: the original is never touched
+fs.rmSync(path.join(tmp, 'videos', 'octopus', 'job.json'), { force: true });
+fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), JSON.stringify({ workdir: path.join(tmp, 'videos') }));
+const env = { ...process.env, EZV_APP_DATA: path.join(tmp, 'data'), EZV_HOME: path.join(tmp, 'home'), EZV_APP_DRIVE: path.join(here, 'drive.js'), EZV_APP_SHOTS: shots };
+delete env.OPENROUTER_API_KEY;  // never a real key in this test
+const r = spawnSync(createRequire(import.meta.url)('electron'), [path.join(here, '..')], { env, encoding: 'utf8', timeout: 900000 });
+console.log((r.stdout || '').split('\n').filter((l) => l.startsWith('e2e')).join('\n'));
+console.log(`screenshots: ${shots}`);
+if (r.status !== 0) { console.log((r.stderr || '').split('\n').slice(-12).join('\n')); process.exit(1); }
+
+// first run on a machine that has uv and nothing else; the CLI is installed into the temp folder, not into yours
+const uv = (process.env.PATH || '').split(path.delimiter).map((d) => path.join(d, 'uv')).find((p) => fs.existsSync(p));
+if (uv) {
+  fs.mkdirSync(path.join(tmp, 'bin'));
+  fs.symlinkSync(uv, path.join(tmp, 'bin', 'uv'));
+  fs.mkdirSync(path.join(tmp, 'data2'));
+  fs.writeFileSync(path.join(tmp, 'data2', 'settings.json'), JSON.stringify({ workdir: path.join(tmp, 'videos2') }));  // not your Movies folder
+  const fresh = { ...env, EZV_APP_DATA: path.join(tmp, 'data2'), EZV_APP_SCENARIO: 'fresh', EZV_APP_PATH: [path.join(tmp, 'bin'), path.join(tmp, 'uvbin'), '/usr/bin', '/bin'].join(path.delimiter),
+    UV_TOOL_DIR: path.join(tmp, 'uvtools'), UV_TOOL_BIN_DIR: path.join(tmp, 'uvbin') };
+  const f = spawnSync(createRequire(import.meta.url)('electron'), [path.join(here, '..')], { env: fresh, encoding: 'utf8', timeout: 400000 });
+  console.log((f.stdout || '').split('\n').filter((l) => l.startsWith('e2e')).join('\n'));
+  if (f.status !== 0) { console.log((f.stderr || '').split('\n').slice(-12).join('\n')); process.exit(1); }
+}
+fs.rmSync(path.join(tmp, 'videos'), { recursive: true, force: true });

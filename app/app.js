@@ -1,0 +1,419 @@
+// The page: your videos on the left, one video's story on the right, newest step at the bottom like a conversation.
+// It knows nothing about making videos. It asks the CLI (window.ezv.tool → `ezv mcp`) and shows what comes back.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => '$' + Number(n || 0).toFixed(2);
+const cap = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
+const media = (slug, rel, t = '') => `media://v/${encodeURIComponent(slug)}/${rel}${t ? '?t=' + encodeURIComponent(t) : ''}`;
+const main = $('#main');
+
+// the CLI's stages, grouped into the steps a person would name
+const STEPS = [['Script', ['script']], ['Footage', ['check', 'sources', 'footage']], ['Voices', ['voice']], ['Pictures', ['images']],
+  ['Clips', ['clips']], ['Music', ['music', 'sfx', 'thumbs']], ['Edit', ['render', 'cutdowns', 'preview']]];
+const ASPECT = { '9:16': 'tall', '4:5': 'tall', '16:9': 'wide', '1:1': 'square' };
+const IDEAS = ['Why octopuses have three hearts', 'A lighthouse keeper and her stubborn cat ride out a storm', 'Three mistakes people make brewing coffee at home'];
+const NEEDS = [  // [doctor keys, name, what it is for, fix name]
+  [['ffmpeg', 'ffprobe'], 'ffmpeg', 'cuts, mixes and encodes the video', 'ffmpeg'],
+  [['node', 'npx'], 'Node.js', 'runs the editor that assembles the video', 'node'],
+  [['renderer'], 'The editor', 'installed once, about 300 MB', 'renderer'],
+  [['yt-dlp'], 'yt-dlp', 'optional: openly licensed footage from YouTube', 'yt-dlp'],
+];
+
+// the commonest failures in plain words; the CLI's own line is always shown under them
+const HINTS = [
+  [/No OpenRouter API key/, 'There is no OpenRouter key yet. Add one in Settings.'],
+  [/HTTP 401/, 'OpenRouter did not accept the key. Paste it again in Settings.'],
+  [/HTTP 402|balance \$/, 'OpenRouter says there is not enough credit for this. Top up, then carry on.'],
+  [/^budget|max_cost/, 'This would cost more than the spending limit. Raise the limit or pick a lower quality.'],
+];
+const plain = (err) => { const h = HINTS.find(([re]) => re.test(err || '')); return h ? `<p>${h[1]}</p>` : ''; };
+
+const S = { app: null, options: null, doctor: null, videos: [], view: 'new', slug: null, v: null, timer: null, draft: {}, pending: null, busy: null, log: [] };
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { t.hidden = true; }, 7000);
+}
+const words = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+async function tool(name, args) {
+  try { return await ezv.tool(name, args); } catch (e) { toast(words(e)); throw e; }
+}
+
+// ---- what is missing before a first video
+function problems() {
+  if (!S.app.cli) return ['The ezv command line is not installed.'];
+  if (!S.doctor) return ['The ezv command line did not answer.'];
+  const out = NEEDS.filter(([keys, , , fix]) => fix !== 'yt-dlp' && keys.some((k) => S.doctor[k] !== 'ok')).map(([, name]) => `${name} is missing.`);
+  if (S.doctor.key !== 'set') out.push('There is no OpenRouter key yet.');
+  return out;
+}
+
+async function reload() {
+  S.app = await ezv.state();
+  document.body.classList.toggle('mac', S.app.mac);
+  S.options = S.doctor = null;
+  if (S.app.cli) {
+    [S.options, S.doctor] = await Promise.all([ezv.tool('ezv_options').catch(() => null), ezv.tool('ezv_doctor').catch(() => null)]);
+    await refreshList();
+  }
+  const credit = /\$([\d.]+) credit/.exec(S.doctor?.openrouter || '');
+  $('#credit').hidden = !credit;
+  if (credit) $('#credit').textContent = `$${credit[1]} credit`;
+}
+
+async function refreshList() {
+  S.videos = (await ezv.tool('ezv_list').catch(() => null)) || [];
+  if (S.pending && S.videos.some((v) => v.slug === S.pending.slug)) S.pending = null;
+  renderSide();
+  clearTimeout(refreshList.t);
+  if (S.videos.some((v) => v.running)) refreshList.t = setTimeout(refreshList, 8000);
+}
+
+function renderSide() {
+  const rows = [...(S.pending ? [{ slug: S.pending.slug, title: S.pending.idea, running: true }] : []), ...S.videos];
+  $('#videos').innerHTML = rows.map((v) => {
+    const state = v.running ? ['Working', 'run'] : v.error ? ['Stopped', 'bad'] : v.stage === 'done' ? [money(v.spent_usd), ''] : ['Script ready', ''];
+    return `<button class="vid${S.view === 'video' && S.slug === v.slug ? ' on' : ''}" data-slug="${esc(v.slug)}">
+      <span class="t">${esc(v.title || v.slug)}</span><span class="s ${state[1]}">${state[0]}</span></button>`;
+  }).join('') || '<p class="empty">The videos you make are kept here.</p>';
+  document.querySelectorAll('#side [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
+}
+
+function show(view, slug) {
+  clearTimeout(S.timer);
+  S.view = view;
+  S.slug = slug || null;
+  S.v = null;
+  renderSide();
+  ({ new: renderNew, video: openVideo, settings: renderSettings, about: renderAbout })[view]();
+  main.scrollTop = 0;
+}
+
+// ---- a new video
+function renderNew() {
+  const o = S.options, d = S.draft, miss = problems();
+  const pick = (name, items, label) => `<label>${label}<select name="${name}">${Object.keys(items).map((k) =>
+    `<option value="${esc(k)}"${k === (d[name] || o.defaults[name]) ? ' selected' : ''}>${esc(cap(k))}</option>`).join('')}</select></label>`;
+  main.innerHTML = `<div class="start">
+    <h1>What should the video be about?</h1>
+    ${miss.length ? `<div class="notice"><p>Before the first video: ${miss.map(esc).join(' ')}</p><button data-view="settings">Finish setup</button></div>` : ''}
+    <form id="idea">
+      <textarea name="idea" rows="3" placeholder="One line is enough." required ${miss.length ? 'disabled' : 'autofocus'}>${esc(d.idea || '')}</textarea>
+      ${o ? `<div class="shape">
+        ${pick('type', o.types, 'Kind')}${pick('format', o.formats, 'Shape')}${pick('mode', o.modes, 'Quality')}
+        <label>Length, seconds<input name="length" type="number" min="8" max="1200" step="1" value="${esc(d.length || '')}"></label>
+        <label>Spend at most, $<input name="max_cost" type="number" min="0.05" step="0.05" value="${esc(d.max_cost || '')}"></label>
+      </div>
+      <p class="about" id="about"></p>` : ''}
+      <div class="go">
+        <button class="primary" name="go" value="script" ${miss.length ? 'disabled' : ''}>Write the script</button>
+        <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
+      </div>
+      <p class="hint">The script costs a few cents. You read it, and see the price of the video, before anything else is spent.
+        Making the whole video goes straight through, up to the spending limit.</p>
+    </form>
+    <p class="ideas">${IDEAS.map((i) => `<button class="quiet" data-idea="${esc(i)}">${esc(i)}</button>`).join('')}</p>
+  </div>`;
+  if (o) shape();
+}
+
+// the chosen kind, shape and quality in the CLI's own words, and what "auto" will come to
+async function shape() {
+  const f = $('#idea'), o = S.options;
+  if (!f?.mode) return;
+  for (const k of ['idea', 'type', 'format', 'mode', 'length', 'max_cost']) S.draft[k] = f[k].value;
+  $('#about').innerHTML = [o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(t)}</span>`).join('');
+  const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value }).catch(() => null);
+  if (r && $('#idea') === f) {
+    f.length.placeholder = `${r.settings.length}`;
+    f.max_cost.placeholder = Number(r.settings.max_cost).toFixed(2);
+  }
+}
+
+async function start(kind) {
+  const f = $('#idea'), idea = f.idea.value.trim();
+  if (!idea || S.busy) return;
+  const settings = {};
+  if (f.length.value) settings.length = +f.length.value;
+  if (f.max_cost.value) settings.max_cost = +f.max_cost.value;
+  const base = idea.toLowerCase().normalize('NFKD').replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 48).replace(/-+$/, '') || 'video';
+  let slug = base;
+  for (let n = 2; S.videos.some((v) => v.slug === slug); n++) slug = `${base}-${n}`;  // the same idea twice is two videos
+  const limit = money(f.max_cost.value || f.max_cost.placeholder);
+  if (kind === 'make' && !(await ezv.confirm('Make the whole video now?', `This goes straight through and can spend up to ${limit} on OpenRouter without asking again. To see the script and the price first, write the script instead.`, 'Make it'))) return;
+  S.busy = true;
+  try {
+    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0 });
+    S.pending = { slug, idea };
+    S.draft = {};
+    show('video', slug);
+  } finally { S.busy = false; }
+}
+
+// ---- one video
+async function openVideo() {
+  main.innerHTML = '<div class="thread"><p class="live">Opening</p></div>';
+  await refreshVideo(true);
+}
+
+async function refreshVideo(full) {
+  const slug = S.slug;
+  const st = await ezv.tool('ezv_status', { slug }).catch((e) => ({ gone: words(e) }));
+  if (S.slug !== slug || S.view !== 'video') return;
+  if (st.gone) { main.innerHTML = `<div class="thread"><section class="block bad"><h2>This video cannot be opened</h2><p>${esc(st.gone)}</p></section></div>`; return; }
+  const v = S.v = { ...(S.v || {}), st };
+  const outs = st.outputs.map((p) => p.split(/[\\/]/).pop());
+  v.video = outs.includes('video.mp4');
+  v.stills = outs.includes('stills.jpg');
+  const key = JSON.stringify([st.running, !!st.plan, !!st.script, st.error, v.video, v.stills, st.stage === 'done']);
+  if (full === true || key !== v.key) {
+    const was = v.key;
+    v.key = key;
+    v.stamp = Date.now();
+    v.plan = st.plan ? await ezv.tool('ezv_plan', { slug }).catch(() => null) : null;
+    v.has = !!v.plan?.scenes?.length;  // the writer leaves settings and the idea in plan.json first; it is a plan once it has scenes
+    const text = (rel) => fetch(media(slug, rel, v.stamp)).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+    [v.script, v.desc] = await Promise.all([st.script ? text('script.md') : '', v.video ? text('out/description.txt') : '']);
+    if (S.slug !== slug) return;
+    v.check = null;
+    renderVideo();
+    if (v.has && !st.running && !v.video) estimate();
+    if (was) { refreshList(); if (!st.running) ezv.tool('ezv_doctor').then((d) => { S.doctor = d; }).catch(() => {}); }
+  } else renderProgress();
+  clearTimeout(S.timer);
+  if (st.running) S.timer = setTimeout(refreshVideo, 2500);
+}
+
+function renderVideo() {
+  const { st, plan, has, script, desc, video, stills, stamp } = S.v, set = plan?.settings || {};
+  const idea = plan?.idea || (S.pending?.slug === st.slug ? S.pending.idea : '');
+  main.innerHTML = `<div class="thread">
+    <header class="head">
+      <h1>${esc(plan?.title || idea || st.slug)}</h1>
+      <p class="tags">${[plan?.type, set.format, set.aspect, set.mode && `${set.mode} quality`].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join('')}
+        <span class="spent" id="spent"></span></p>
+    </header>
+    ${idea ? `<p class="said">${esc(idea)}</p>` : ''}
+    ${script ? `<section class="block"><h2>The script</h2>
+      <div class="page clipped" id="page">${screenplay(script)}</div>
+      <p class="row"><button class="quiet" data-act="unclip">Read the whole script</button><button class="quiet" data-act="plan">Open the plan file</button></p>
+    </section>` : ''}
+    ${stills ? `<section class="block"><h2>The pictures</h2><img class="sheet" alt="Every still of the video on one sheet" src="${media(st.slug, 'out/stills.jpg', stamp)}"></section>` : ''}
+    ${video ? `<section class="block"><h2>The video</h2>
+      <div class="player ${ASPECT[set.aspect] || 'tall'}"><video controls preload="metadata" src="${media(st.slug, 'out/video.mp4', stamp)}"></video></div>
+      <p class="row"><button class="primary" data-act="show">Show the file</button><button data-act="render" ${st.running ? 'disabled' : ''}>Edit it again</button></p>
+      ${desc ? `<details><summary>Title, description and credits for uploading</summary><pre>${esc(desc)}</pre></details>` : ''}
+    </section>` : ''}
+    <section class="block" id="estimate" hidden></section>
+    <section class="block" id="progress" hidden></section>
+    ${!st.running && !has ? `<section class="block bad"><h2>The script was not written</h2>
+      ${plain(st.error)}<pre>${esc(st.error || 'Nothing was logged.')}</pre>
+      <p class="row"><button data-act="again">Start again</button><button class="quiet" data-act="trash">Delete</button></p></section>` : ''}
+    ${st.error && has && !st.running ? `<section class="block bad"><h2>${st.error === 'stopped' ? 'Stopped' : 'It stopped before the end'}</h2>
+      ${st.error === 'stopped' ? '<p>Nothing more is being spent. Everything made so far is kept, so carrying on does not pay for it twice.</p>' : `${plain(st.error)}<pre>${esc(st.error)}</pre>`}
+
+      ${video ? '' : '<p class="row"><button data-act="run">Carry on</button></p>'}</section>` : ''}
+    <details class="log"><summary>What ezv printed</summary><pre id="log"></pre></details>
+    <p class="row end"><button class="quiet" data-act="show">Open the folder</button><button class="quiet" data-act="trash">Delete this video</button></p>
+  </div>`;
+  renderProgress();
+  main.scrollTop = main.scrollHeight;
+}
+
+// the parts that change while a job runs
+function renderProgress() {
+  const { st, plan, has } = S.v, p = $('#progress');
+  if (!p) return;
+  const lines = st.log_tail.slice(st.log_tail.findLastIndex((l) => l.startsWith('===')) + 1).filter((l) => l.trim());  // this job's lines only
+  $('#log').textContent = st.log_tail.join('\n');
+  const budget = plan?.settings?.max_cost;
+  $('#spent').textContent = st.spent_usd || budget ? `${money(st.spent_usd)} spent${budget ? ` of ${money(budget)}` : ''}` : '';
+  p.hidden = !st.running;
+  if (!st.running) return;
+  const now = has ? Math.max(1, STEPS.findIndex(([, stages]) => stages.includes(st.stage))) : 0;
+  p.innerHTML = `<h2>${has ? 'Making the video' : 'Writing the script'}</h2>
+    <ol class="strip">${STEPS.map(([name], i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}"${i === now ? ' aria-current="step"' : ''}>${name}</li>`).join('')}</ol>
+    <p class="live">${esc(lines.pop() || 'Starting')}</p>
+    <p class="row"><button data-act="stop">Stop</button></p>`;
+}
+
+// what making it will cost, from the CLI's own check
+async function estimate() {
+  const slug = S.slug, box = $('#estimate');
+  box.hidden = false;
+  box.innerHTML = '<h2>Ready to make</h2><p class="live">Working out the price</p>';
+  const c = await ezv.tool('ezv_check', { slug }).catch((e) => ({ ok: false, report: words(e) }));
+  if (S.slug !== slug || !$('#estimate') || S.v.st.running) return;
+  const est = /est\. cost \$([\d.]+)/.exec(c.report), budget = S.v.plan?.settings?.max_cost;
+  const said = (mark) => c.report.split('\n').filter((l) => l.trim().startsWith(mark)).map((l) => `<li>${esc(l.trim().slice(1).trim())}</li>`).join('');
+  box.innerHTML = `<h2>${c.ok ? 'Ready to make' : 'Not ready yet'}</h2>
+    ${est ? `<p class="price"><b>About $${esc(est[1])}</b>${budget ? ` of the ${money(budget)} you allowed` : ''}</p>` : ''}
+    ${said('✗') ? `<ul class="trouble">${said('✗')}</ul>` : ''}${said('!') ? `<ul class="notes">${said('!')}</ul>` : ''}
+    <form id="budget" class="row"><label>Spend at most, $<input name="max" type="number" min="0.05" step="0.05" value="${esc(budget ?? '')}"></label><button>Set</button></form>
+    <p class="row"><button class="primary" data-act="run" ${c.ok ? '' : 'disabled'}>Make the video</button><button class="quiet" data-act="check">Check again</button></p>
+    <details><summary>The whole check</summary><pre>${esc(c.report)}</pre></details>`;
+  main.scrollTop = main.scrollHeight;
+}
+
+// script.md as a screenplay page: scene headings, action lines, a cue and its line
+function inline(s) {
+  return esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])[*_]([^*_]+)[*_](?=$|[\s).,;:])/g, '$1<i>$2</i>');
+}
+function screenplay(md) {
+  const out = [];
+  let list = false, scenes = false, m;
+  for (const line of md.split('\n')) {
+    const item = /^(?:- |(\d+)\. )(.*)/.exec(line);
+    if (list && !item) { out.push('</ul>'); list = false; }
+    if (!line.trim()) continue;
+    if (item) {
+      if (!list) { out.push('<ul>'); list = true; }
+      out.push(`<li>${item[1] !== undefined ? `<b>${item[1]}</b> ` : ''}${inline(item[2])}</li>`);
+    } else if ((m = /^# (.*)/.exec(line))) out.push(`<h3>${inline(m[1])}</h3>`);
+    else if ((m = /^## (.*)/.exec(line))) out.push(`<h4>${inline(m[1])}</h4>`);
+    else if ((m = /^\*\*(\d+)\. ([^*]+)\*\*(.*)/.exec(line))) {
+      scenes = true;
+      out.push(`<p class="slug">${esc(m[1])}. ${esc(m[2])}${m[3].split(' · ').filter((x) => x.trim()).map((x) => `<span>${esc(x.trim())}</span>`).join('')}</p>`);
+    } else if ((m = /^> (.*)/.exec(line))) out.push(`<p class="action">${inline(m[1])}</p>`);
+    else if (scenes && (m = /^\*\*([^*]+)\*\*: (.*)/.exec(line))) out.push(`<p class="cue">${esc(m[1])}</p><p class="line">${inline(m[2])}</p>`);
+    else out.push(`<p>${inline(line)}</p>`);
+  }
+  return out.join('') + (list ? '</ul>' : '');
+}
+
+// ---- settings
+function renderSettings() {
+  const a = S.app, d = S.doctor || {}, o = S.options;
+  const row = (ok, name, note, fix, link) => `<li class="${ok ? 'ok' : 'miss'}"><b>${esc(name)}</b><span>${esc(note)}</span>${
+    !ok && a.fixes[fix] ? `<button data-fix="${fix}" title="Runs: ${esc(a.fixes[fix])}">Install</button>` : !ok && link ? `<button class="quiet" data-link="${link}">How to install</button>` : ''}</li>`;
+  const select = (name, items) => `<label>${cap(name === 'type' ? 'kind' : name === 'format' ? 'shape' : 'quality')}<select name="${name}">${Object.keys(items).map((k) =>
+    `<option value="${esc(k)}"${k === o.defaults[name] ? ' selected' : ''}>${esc(cap(k))}</option>`).join('')}</select></label>`;
+  main.innerHTML = `<div class="sheet-view">
+    <h1>Settings</h1>
+    <section><h2>What ezv needs</h2>
+      <ul class="needs">
+        <li class="${a.cli ? 'ok' : 'miss'}"><b>ezv command line</b><span>${a.cli ? `version ${esc(a.version || '?')}, at ${esc(a.cli)}` : 'does the work; this window is its face'}</span>${
+          a.fixes.cli ? `<button data-fix="cli" class="${a.cli ? 'quiet' : ''}" title="Runs: ${esc(a.fixes.cli)}">${a.cli ? 'Update' : 'Install'}</button>`
+          : a.fixes.uv ? `<button data-fix="uv" title="Runs: ${esc(a.fixes.uv)}">Install uv first</button>` : ''}</li>
+        ${a.cli ? NEEDS.map(([keys, name, note, fix]) => row(keys.every((k) => d[k] === 'ok'), name, note, fix, fix === 'renderer' ? '' : fix === 'node' || !a.mac ? fix : 'brew')).join('') : ''}
+      </ul>
+      <pre id="fixlog" hidden></pre>
+    </section>
+    ${a.cli ? `<section><h2>OpenRouter key</h2>
+      <p>${d.key !== 'set' ? 'ezv pays for voices, pictures and clips through OpenRouter: one key, pay as you go, no subscription.'
+        : /^ok, /.test(d.openrouter || '') ? `A key is set: ${esc(d.openrouter.slice(4))}.`
+        : /401/.test(d.openrouter || '') ? '<b class="warn">A key is set, but OpenRouter does not accept it.</b> Paste it again.' : 'A key is set. Its credit could not be read just now.'}
+        The key is stored on this computer by ezv and sent only to openrouter.ai.</p>
+      <form id="key" class="row"><input name="key" type="password" autocomplete="off" placeholder="${d.key === 'set' ? 'Paste a new key to replace it' : 'Paste your key'}" aria-label="OpenRouter key">
+        <button>Save</button><button type="button" class="quiet" data-link="keys">Get a key</button></form>
+    </section>` : ''}
+    ${o ? `<section><h2>New videos start as</h2><form id="defaults" class="shape">${select('type', o.types)}${select('format', o.formats)}${select('mode', o.modes)}</form></section>` : ''}
+    <section><h2>Where videos are kept</h2>
+      <p class="path">${esc(a.workdir)}</p>
+      <p class="row"><button data-act="folder">Change</button><button class="quiet" data-act="videos">Open</button></p>
+    </section>
+  </div>`;
+}
+
+async function fix(name) {
+  if (S.busy) return;
+  S.busy = true;
+  const log = $('#fixlog');
+  log.hidden = false;
+  log.textContent = `${S.app.fixes[name]}\n`;
+  document.querySelectorAll('[data-fix]').forEach((b) => { b.disabled = true; });
+  const r = await ezv.fix(name);
+  S.busy = false;
+  await reload();
+  if (S.view === 'settings') {
+    const said = log.textContent;
+    renderSettings();
+    $('#fixlog').hidden = false;
+    $('#fixlog').textContent = said + (r.ok ? 'Done.' : `Did not work: ${r.error}`);
+  }
+}
+
+function renderAbout() {
+  const a = S.app;
+  main.innerHTML = `<div class="sheet-view colophon">
+    <div class="mark big" aria-label="ezv">ezv<i></i></div>
+    <p class="lead">One line in, a finished video out: script, voices, pictures, clips, music, captions and the edit.</p>
+    <p>This window is a face for the ezv command line, which does all the work and updates on its own.
+      There is no account. Your key and your videos stay on this computer; paid work goes to OpenRouter with your own key.</p>
+    <p class="row"><button class="primary" data-link="repo">Source on GitHub</button><button data-link="issues">Report a problem</button><button class="quiet" data-link="licence">MIT licence</button></p>
+    ${a.about.donate.length ? `<h2>Support ezv</h2><p>ezv is free. If it saved you time, you can say thanks here.</p>
+      <p class="row">${a.about.donate.map((d) => `<button data-link="donate:${esc(d.name)}">${esc(d.name)}</button>`).join('')}</p>` : ''}
+    <p class="versions">App ${esc(a.app)}${a.version ? `, ezv ${esc(a.version)}` : ''}. Made by Robert Schmidt.</p>
+  </div>`;
+}
+
+// ---- everything that can be clicked
+const ACTS = {
+  unclip: () => { $('#page').classList.remove('clipped'); document.querySelector('[data-act=unclip]').remove(); },
+  plan: () => ezv.open('plan', S.slug),
+  show: () => ezv.open('show', S.slug),
+  videos: () => ezv.open('videos'),
+  check: () => estimate(),
+  again: () => { S.draft = { idea: S.pending?.idea || '' }; show('new'); },
+  run: async () => { await tool('ezv_run', { slug: S.slug, wait_seconds: 0 }); refreshVideo(); },
+  render: async () => { await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
+  stop: async () => { await tool('ezv_stop', { slug: S.slug }); refreshVideo(); },
+  trash: async () => { if (await ezv.trash(S.slug, S.v?.plan?.title)) { await refreshList(); show('new'); } },
+  folder: async () => { if (await ezv.chooseFolder()) { await reload(); renderSettings(); } },
+};
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  const d = b.dataset;
+  if (d.view) show(d.view);
+  else if (d.slug) show('video', d.slug);
+  else if (d.link) ezv.open('link', d.link);
+  else if (d.fix) fix(d.fix);
+  else if (d.idea) { $('#idea').idea.value = d.idea; $('#idea').idea.focus(); shape(); } else if (d.act) Promise.resolve(ACTS[d.act]()).catch(() => {});
+  else if (b.id === 'new') show('new');
+});
+
+document.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (f.id === 'idea') start(e.submitter?.value).catch(() => {});
+  else if (f.id === 'budget' && +f.max.value > 0) {  // the limit is the plan's own setting, written back through the CLI
+    const plan = S.v.plan;
+    await tool('ezv_plan', { slug: S.slug, plan: { ...plan, settings: { ...plan.settings, max_cost: +f.max.value } } });
+    refreshVideo(true);
+  } else if (f.id === 'key') {
+    const r = await ezv.setKey(f.key.value);
+    f.key.value = '';
+    if (!r.ok) return toast(r.error);
+    await reload();
+    renderSettings();
+    toast('Key saved.');
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const f = e.target.form;
+  if (f?.id === 'idea') shape();
+  if (f?.id === 'defaults') {
+    const r = await ezv.defaults({ mode: f.mode.value, format: f.format.value, type: f.type.value });
+    if (!r.ok) return toast(r.error);
+    S.options = await ezv.tool('ezv_options').catch(() => S.options);
+    S.draft = {};
+  }
+});
+document.addEventListener('input', (e) => { if (e.target.form?.id === 'idea') S.draft[e.target.name] = e.target.value; });
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key === 'n') { e.preventDefault(); show('new'); }
+  if (mod && e.key === ',') { e.preventDefault(); show('settings'); }
+  if (mod && e.key === 'Enter' && e.target.form?.id === 'idea') { e.preventDefault(); start('script').catch(() => {}); }
+});
+
+ezv.onLog((line) => { const l = $('#fixlog'); if (l) { l.textContent += line + '\n'; l.scrollTop = l.scrollHeight; } });
+
+reload().then(() => show(S.app.cli && S.options ? 'new' : 'settings')).catch((e) => { main.textContent = words(e); });

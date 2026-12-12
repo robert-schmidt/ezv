@@ -1,0 +1,104 @@
+// Drives the real window from inside the app (dev only: main.js loads this when EZV_APP_DRIVE names it).
+// Everything here is free: a finished video is edited again from its cache, and the paid path is walked with a key that is not one.
+const fs = require('node:fs');
+const path = require('node:path');
+
+module.exports = async (win, app) => {
+  const shots = process.env.EZV_APP_SHOTS;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const js = (code) => win.webContents.executeJavaScript(`(async () => { ${code} })()`);
+  const until = async (what, cond, ms = 20000) => {
+    for (const t = Date.now(); ;) {
+      const r = await js(`return (${cond})`);
+      if (r) return r;
+      if (Date.now() - t > ms) throw new Error(`timed out waiting for ${what}`);
+      await sleep(250);
+    }
+  };
+  const shot = async (name) => { await sleep(350); fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG()); };
+  const click = (sel) => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  const text = (sel) => js(`return document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
+  const ok = (cond, what) => { if (!cond) throw new Error(what); console.log('e2e ✓', what); };
+
+  try {
+    if (process.env.EZV_APP_SCENARIO === 'fresh') {  // nothing installed but uv: the app says so and installs the CLI itself
+      await until('settings on first run', `document.querySelector('.needs li.miss [data-fix=cli]')?.textContent === 'Install'`);
+      ok(true, 'with no ezv on the machine the app opens on setup and offers to install it');
+      await shot('f1-nothing-installed');
+      await click('[data-fix=cli]');
+      await until('the install', `[...document.querySelectorAll('.needs li.ok b')].some((b) => b.textContent === 'ezv command line')`, 240000);
+      ok((await text('#fixlog')).includes('Done.'), 'Install puts the CLI there and the app finds it');
+      ok((await js(`return [...document.querySelectorAll('.needs li.miss b')].map((b) => b.textContent).join(', ')`)).startsWith('ffmpeg, Node.js'), 'what is still missing is listed, each with a way to get it');
+      await shot('f2-cli-installed');
+      console.log('e2e ok');
+      return app.exit(0);
+    }
+    await until('the first screen', `document.querySelector('.start h1')`);
+    ok((await text('.notice p')).includes('OpenRouter key'), 'without a key the first screen says so and offers setup');
+    ok(await js(`return document.querySelector('#idea textarea').disabled`), 'and nothing can be started');
+    await shot('1-first-run');
+
+    await click('#videos .vid');
+    await until('the video to load', `document.querySelector('.player video')?.readyState >= 1`);
+    ok(await js(`return document.querySelector('video').duration`) > 30, 'a finished video opens and plays from the videos folder');
+    const at = await js(`const v = document.querySelector('video'); v.currentTime = 20; await new Promise((r) => v.addEventListener('seeked', r, { once: true })); return v.currentTime`);
+    ok(Math.abs(at - 20) < 0.5, 'it can be seeked');
+    ok(await js(`return document.querySelectorAll('.page .slug').length > 3 && document.querySelectorAll('.page .cue').length > 3`), 'the script reads as a screenplay');
+    ok((await text('#spent')).includes('spent'), `spend is shown: ${await text('#spent')}`);
+    await shot('2-video');
+    await click('[data-act=unclip]');
+    await js(`document.querySelector('.page').scrollIntoView()`);
+    await shot('3-script');
+
+    await click('[data-view=settings]');
+    await until('settings', `document.querySelector('.needs')`);
+    ok(await js(`return document.querySelectorAll('.needs li.ok').length`) >= 4, 'settings list what ezv needs and what is there');
+    await shot('6-settings');
+    await js(`const f = document.querySelector('#key'); f.key.value = 'sk-or-v1-not-a-real-key-000000000000'; f.requestSubmit()`);
+    await until('the key to be saved', `document.querySelector('#key input')?.placeholder.startsWith('Paste a new')`, 40000);
+    ok(true, 'a key is saved through ezv init');
+
+    await click('#videos .vid');
+    await until('the video again', `document.querySelector('.player video')`);
+    await click('[data-act=render]');
+    await until('the edit to start', `document.querySelector('#progress:not([hidden]) .now')?.textContent === 'Edit'`);
+    await shot('4-progress');
+    await click('[data-act=stop]');
+    await until('the stop', `document.querySelector('.block.bad h2')?.textContent === 'Stopped'`);
+    ok(await js(`return document.querySelector('#progress').hidden`), 'a running job can be stopped');
+    await shot('5-stopped');
+
+    await click('[data-act=render]');
+    await until('the second edit to start', `document.querySelector('#progress:not([hidden]) .now')`);
+    await until('the edit to say something', `/render|frame|%/i.test(document.querySelector('#progress .live')?.textContent || '')`, 60000).catch(() => {});
+    await shot('5b-editing');
+    await until('the edit to finish', `document.querySelector('#progress').hidden && !document.querySelector('.block.bad') && document.querySelector('.player video')`, 400000);
+    await until('the new video to load', `document.querySelector('.player video')?.readyState >= 1`);
+    ok(true, 'editing again from the cache runs to the end');
+
+    await click('#new');
+    await until('the form', `document.querySelector('#idea textarea') && !document.querySelector('#idea textarea').disabled`);
+    await until('the limit of the default quality', `document.querySelector('#idea [name=max_cost]').placeholder`);
+    const before = await js(`return document.querySelector('#idea [name=max_cost]').placeholder`);
+    await js(`const f = document.querySelector('#idea'); f.idea.value = 'Why the sea is salty'; f.mode.value = 'low'; f.mode.dispatchEvent(new Event('change', { bubbles: true }))`);
+    await until('the limit of low quality', `document.querySelector('#idea [name=max_cost]').placeholder !== ${JSON.stringify(before)}`);
+    ok(true, `the spending limit follows the quality: ${before} becomes ${await js(`return document.querySelector('#idea [name=max_cost]').placeholder`)}`);
+    await shot('7-new');
+    await click('#idea button[value=script]');
+    await until('the writer to start', `document.querySelector('#progress:not([hidden]) .now')?.textContent === 'Script'`);
+    await shot('8-writing');
+    await until('the writer to fail', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 180000);
+    ok((await text('.block.bad pre')).length > 10, `a failed script says why: ${(await text('.block.bad pre')).split('\n').pop().slice(0, 110)}`);
+    await shot('9-failed');
+
+    await click('[data-view=about]');
+    await until('about', `document.querySelector('.colophon .mark')`);
+    await shot('10-about');
+    console.log('e2e ok');
+    app.exit(0);
+  } catch (e) {
+    console.log('e2e FAILED:', e.message);
+    await shot('failed').catch(() => {});
+    app.exit(1);
+  }
+};

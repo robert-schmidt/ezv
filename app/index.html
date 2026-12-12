@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' media: data:; media-src media:; connect-src media:">
+<title>ezv</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<aside id="side">
+  <div class="mark" aria-label="ezv">ezv<i></i></div>
+  <button id="new" class="primary" title="New video (Ctrl/⌘ N)">New video</button>
+  <nav id="videos" aria-label="Your videos"></nav>
+  <footer>
+    <button id="credit" class="quiet" data-link="credit" hidden></button>
+    <button class="quiet" data-view="settings">Settings</button>
+    <button class="quiet" data-view="about">About</button>
+  </footer>
+</aside>
+<main id="main" tabindex="-1"></main>
+<div id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
