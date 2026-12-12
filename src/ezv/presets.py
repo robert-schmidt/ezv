@@ -20,9 +20,10 @@ FORMATS = {
 }
 
 MODES = {
-    "low": {"res": 720, "max_cost": 1.0, "moving": 0.25, "video_res": "720p", "image_model": "black-forest-labs/flux-3-image-klein",
+    "low": {"res": 720, "max_cost": 1.0, "moving": 0.25, "image_model": "black-forest-labs/flux-3-image-klein",
             "image_res": "1K", "llm": "deepseek/deepseek-v4.1-flash", "research": False, "talk": "still", "sfx": False, "polish": 0, "thumbs": 1,
-            "about": "drafts and volume: 720p, mostly animated stills, cheapest models, about $0.20-1 a short"},
+            "video_res": "480p", "tts_model": "elevenlabs/eleven-flash-v2.5", "stretch": 1.25,
+            "about": "drafts and volume: 720p, mostly animated stills, 480p clips bought short and slowed, cheapest models, about $0.15-1 a short"},
     "medium": {"res": 1080, "max_cost": 4.0, "moving": 0.5, "video_res": "720p", "image_model": "openai/gpt-5.4-image-2",
                "image_res": "2K", "llm": "anthropic/claude-sonnet-5.5", "research": True, "talk": "lipsync", "sfx": True, "polish": 0, "thumbs": 2,
                "about": "the default: 1080p, half the scenes move, web research, lip-synced characters, about $1-4 a short"},
@@ -36,7 +37,9 @@ VIDEO_PREFS = {
     "medium": ["alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5", "bytedance/seedance-2.5-flash", "x-ai/grok-imagine-video-1.5-lite"],
     "high": ["alibaba/wan-3.0-prime", "bytedance/seedance-2.5", "runway/gen-4.5", "alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5"],
 }
-TALK_PREFS = ["heygen/heygen-avatar-6", "heygen/avatar-iv"]  # avatar-6 lip-syncs our own voice track; avatar-iv speaks in a HeyGen voice
+# avatar-6 and its turbo (half the price) lip-sync our own voice track; avatar-iv speaks in a HeyGen voice
+TALK_PREFS = {"high": ["heygen/heygen-avatar-6", "heygen/heygen-avatar-6-turbo", "heygen/avatar-iv"]}
+TALK_PREFS["low"] = TALK_PREFS["medium"] = ["heygen/heygen-avatar-6-turbo", "heygen/heygen-avatar-6", "heygen/avatar-iv"]
 
 SETTINGS = {  # key: (type, help). Every one can be set with --set key=value (or its own flag) and in config "settings"
     "aspect": (str, "frame: 16:9, 9:16, 1:1, 4:5, 4:3, 21:9"),
@@ -62,6 +65,8 @@ SETTINGS = {  # key: (type, help). Every one can be set with --set key=value (or
     "sfx": (bool, "generate sound effects where the script asks for them"),
     "fx": (bool, "transitions, colour grade and whooshes; 0 keeps plain cuts"),
     "polish": (int, "voice polish (tighter pauses + a broadcast tone chain), 0 or 1"),
+    "stretch": (float, "how far an AI clip may be slowed to cover its scene, so fewer seconds are bought: 1.1 = up to 10% (invisible), 1.25 = a fifth fewer "
+                       "seconds (in-between frames made locally), 1 = never"),
     "footage": (str, "auto: openly licensed footage and photos; auto+youtube: also short credited standard-licence YouTube excerpts; off: everything is generated"),
     "language": (str, "spoken language of the script"),
 }
@@ -89,9 +94,9 @@ def pick_video_model(mode: str, aspect: str) -> str | None:
     return next(iter(VIDEO_PREFS[mode]))
 
 
-def pick_talk_model() -> str:
+def pick_talk_model(mode: str) -> str:
     ids = {m["id"] for m in api.catalog("video")}
-    return next((m for m in TALK_PREFS if m in ids), TALK_PREFS[-1])
+    return next((m for m in TALK_PREFS[mode] if m in ids), TALK_PREFS[mode][-1])
 
 
 def resolve(mode=None, fmt=None, overrides=None, cfg=None) -> dict:
@@ -103,7 +108,8 @@ def resolve(mode=None, fmt=None, overrides=None, cfg=None) -> dict:
         raise SystemExit(f"format must be one of {', '.join(FORMATS)}")
     f, m = FORMATS[fmt], MODES[mode]
     s = {"mode": mode, "format": fmt, "aspect": f["aspect"], "length": f["length"], "captions": f["captions"], "chapters": f["chapters"],
-         "fps": 30, "tts_model": "elevenlabs/eleven-v3", "voice": None, "music": "auto", "fx": True, "footage": "auto", "language": cfg["language"]}
+         "fps": 30, "tts_model": "elevenlabs/eleven-v3", "voice": None, "music": "auto", "fx": True, "footage": "auto", "language": cfg["language"],
+         "stretch": 1.1}
     s |= {k: v for k, v in m.items() if k != "about"}
     s["thumbs"] = m["thumbs"] if f["thumbs"] else 0
     s |= {k: v for k, v in (cfg.get("settings") or {}).items() if k in SETTINGS}
@@ -111,7 +117,7 @@ def resolve(mode=None, fmt=None, overrides=None, cfg=None) -> dict:
     s.setdefault("video_model", None)
     s.setdefault("talk_model", None)
     s["video_model"] = s["video_model"] or pick_video_model(mode, s["aspect"])
-    s["talk_model"] = s["talk_model"] or pick_talk_model()
+    s["talk_model"] = s["talk_model"] or pick_talk_model(mode)
     if s["length"] > f["max_length"]:
         print(f"  ! {fmt} runs up to {f['max_length']} s; {s['length']} s asked")
     size(s["aspect"])  # validates

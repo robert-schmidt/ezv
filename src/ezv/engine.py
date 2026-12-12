@@ -15,6 +15,7 @@ import random
 import re
 import shutil
 import subprocess
+import threading
 import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
@@ -324,6 +325,24 @@ def est_secs(plan, s) -> float:
     return s.get("secs") or len(spoken(s.get("say", "")).split()) / wpm(plan) * 60 * 1.1 + 0.3
 
 
+PRICES = threading.Lock()
+
+
+def still_usd(model, paid=None) -> float:
+    """$ per still: what this model last charged here (remembered in the cache), else a guess by family. paid: remember it."""
+    f = config.cache() / "still_usd.json"
+    with PRICES:
+        seen = json.loads(f.read_text()) if f.exists() else {}
+        if paid:
+            save(f, json.dumps(seen | {model: paid}).encode())
+    return paid or seen.get(model) or (0.06 if "gpt" in model else 0.03)
+
+
+def stretch(plan, s=None) -> float:
+    """How far an AI clip may be slowed to cover its scene (settings.stretch); a clip that keeps its own sound is never slowed."""
+    return 1.0 if s and s.get("sound") else max(1.0, float(S(plan).get("stretch") or 1))
+
+
 def estimate(plan) -> dict:
     """$ by kind, before anything is spent (actuals land in cost.log)."""
     st, sc = S(plan), plan["scenes"]
@@ -332,8 +351,8 @@ def estimate(plan) -> dict:
     talk_s = api.video_usd_s(api.model("video", st["talk_model"]), "1080p") or 0.1
     least = min([x for x in (vm.get("supported_durations") or [5]) if x > 0] or [5])
     pic = len({img_path(Path("."), plan, s).name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo")})
-    img_usd = 0.06 if "gpt" in st["image_model"] else 0.03
-    clips = sum(max(least, est_secs(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v"))
+    img_usd = still_usd(st["image_model"])
+    clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v"))
     talk = sum(max(2, est_secs(plan, s)) * talk_s for s in sc if is_lipsync(plan, s))
     chars = sum(len(s.get("say", "")) for s in sc) + sum(len(c.get("say", "")) for c in plan.get("shorts", []))
     out = {"images": (pic + len(characters(plan))) * img_usd, "clips": clips, "lipsync": talk,
@@ -619,7 +638,7 @@ def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
         body = {"model": model, "prompt": prompt, "resolution": st.get("image_res", "2K"), "aspect_ratio": aspect}
         if refs:
             body["input_references"] = [{"type": "image_url", "image_url": {"url": api.data_url(r, "image/png")}} for r in refs]
-        api.guard(d, st["max_cost"], 0.06, f"image {f.name}")
+        api.guard(d, st["max_cost"], still_usd(model), f"image {f.name}")
         try:
             try:
                 r = api.call("/images", body, tries=3)
@@ -633,7 +652,7 @@ def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
                 print(f"  {model} failed ({str(e)[:80]}), falling back to {IMAGE_FALLBACK}")
                 return gen(d, plan, prompt, f, IMAGE_FALLBACK, aspect, refs, vf)
             raise
-        api.log_cost(d, f"image {f.name}", (r.get("usage") or {}).get("cost", 0.05))
+        api.log_cost(d, f"image {f.name}", still_usd(model, (r.get("usage") or {}).get("cost")))
         save(raw, base64.b64decode(r["data"][0]["b64_json"]))
     W, H = out_size(plan)
     tmp = f.with_name("tmp_" + f.name)
@@ -745,7 +764,7 @@ def clips(d, plan):
                 return
         need = scene_secs(d, plan, s) + GAP
         durs = [x for x in (caps.get("supported_durations") or [5]) if x > 0]
-        dur = min([x for x in durs if x >= need] or [max(durs)])
+        dur = min([x for x in durs if x >= need / stretch(plan, s)] or [max(durs)])  # clips bill whole seconds: one a little short is slowed to fit
         res = st["video_res"] if st["video_res"] in (caps.get("supported_resolutions") or [st["video_res"]]) else (caps.get("supported_resolutions") or ["720p"])[0]
         cam = CAMERAS.get(s.get("camera", ""), s.get("camera", ""))
         prompt = ". ".join(x for x in ((s["prompt"] if s["show"] == "t2v" else ""), s.get("action", ""), cam and f"Camera: {cam}", style(plan)) if x)
@@ -1009,6 +1028,12 @@ def timeline(d, plan, only=None, aspect=None):
             sc["clip"] = rel(f)
             sc["rate"] = 1.0 if s["show"] == "talk" else max(0.5, min(1.0, probe(f) / slot))
             sc["sound"] = bool(s.get("sound")) or (s["show"] == "talk" and not talk_own_voice(plan))
+            if sc["rate"] < 0.9 and not sc["sound"]:  # a real slow-down: in-between frames are made here, so it doesn't stutter
+                slow = f.with_name(f"{f.stem}_x{round(sc['rate'] * 100)}.mp4")
+                if not slow.exists():
+                    ff("-i", f, "-an", "-vf", f"setpts=PTS/{sc['rate']:.4f},minterpolate=fps={F}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+                       "-c:v", "libx264", "-crf", "17", "-pix_fmt", "yuv420p", slow)
+                sc["clip"], sc["rate"] = rel(slow), 1.0
         if s["show"] == "footage":
             f = footage(d, view, s.get("src") or s["file"], s.get("x", 0.5))
             sc["file"], sc["rate"] = rel(f), min(1.0, (probe(f) - s.get("start", 0)) / slot)

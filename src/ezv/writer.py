@@ -40,7 +40,7 @@ def budget_lines(plan) -> list:
     st, dc = plan["settings"], plan["dice"]
     usd_s = api.video_usd_s(api.model("video", st["video_model"]), st["video_res"]) or 0.12
     talk_s = api.video_usd_s(api.model("video", st["talk_model"]), "1080p") or 0.1
-    fixed = dc["scenes"] * (0.06 if "gpt" in st["image_model"] else 0.03) + dc["seconds"] * 2.5 * 6 * api.tts_usd_char(st["tts_model"]) + 0.15
+    fixed = dc["scenes"] * engine.still_usd(st["image_model"]) + dc["seconds"] * 2.5 * 6 * api.tts_usd_char(st["tts_model"]) + 0.15
     room = max(0.0, st["max_cost"] * 0.85 - fixed)
     out = [f"- Budget: ${st['max_cost']:.2f} for everything. Stills cost ~${fixed / max(dc['scenes'], 1):.2f} each; "
            f"AI clips (video/t2v) cost ${usd_s:.3f}/s and bill at least ~5 s each: at most ~{int(room / usd_s)} s of AI clips in total."]

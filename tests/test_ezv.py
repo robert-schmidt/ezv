@@ -130,3 +130,15 @@ def test_writer_chapters_are_replaced():
     d = "Toby keeps the light.\n\nChapters\n00:00 The fog\n00:17 The tower\n\nAI-generated."
     out = engine.WRITER_CHAPTERS.sub("", d).strip()
     assert "00:17" not in out and "Chapters" not in out and "Toby keeps the light." in out and "AI-generated." in out
+
+
+def test_fewer_clip_seconds_are_bought():
+    low, hi = presets.resolve("low", "short"), presets.resolve("high", "short")
+    assert (low["video_res"], low["stretch"], low["tts_model"]) == ("480p", 1.25, "elevenlabs/eleven-flash-v2.5") and hi["stretch"] == 1.1
+    assert engine.stretch({"settings": low}) == 1.25 and engine.stretch({"settings": low}, {"sound": True}) == 1.0
+    need = 5.57  # the first short made: 6 s were bought for a 5.3 s line
+    assert min(x for x in range(1, 16) if x >= need) == 6 and min(x for x in range(1, 16) if x >= need / 1.25) == 5
+    scene = {"show": "video", "say": " ".join(["word"] * 40), "prompt": "p", "action": "a"}
+    plan = {"settings": low | {"video_model": "x", "talk_model": "y"}, "scenes": [scene]}
+    assert engine.estimate(plan)["clips"] < engine.estimate(plan | {"settings": plan["settings"] | {"stretch": 1}})["clips"]
+    assert engine.still_usd("flux-x") == 0.03 and engine.still_usd("flux-x", 0.009) == 0.009 and engine.still_usd("flux-x") == 0.009  # learned
