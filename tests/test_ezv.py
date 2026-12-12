@@ -401,19 +401,20 @@ def test_a_change_asked_for_in_words_touches_only_what_it_names(home, monkeypatc
     # the finished video knows when its plan has moved on; a revise that failed is the job's error
     (d / "out").mkdir()
     (d / "out" / "video.mp4").write_bytes(b"mp4")
-    (d / "out" / "metadata.json").write_text(json.dumps({"plan": engine.plan_key(engine.load(d))}))
-    assert not engine.stale(d, engine.load(d))
+    (d / "out" / "metadata.json").write_text(json.dumps({"plan": engine.plan_key(d)}))
+    assert not engine.stale(d)
     writer.undo(d)
-    assert engine.stale(d, engine.load(d))
-    cap = engine.load(d)
+    assert engine.stale(d)
+    key, cap = engine.plan_key(d), json.loads((d / "plan.json").read_text())
     cap["settings"]["max_cost"] = 9
-    assert engine.plan_key(cap) == engine.plan_key(engine.load(d))  # a new spending limit is not a new video
+    (d / "plan.json").write_text(json.dumps(cap))
+    assert engine.plan_key(d) == key  # a new spending limit is not a new video
     engine.status(d, stage="done", error=None)
     (d / "job.json").write_text(json.dumps({"pid": 1, "args": ["revise", "r", "x"]}))
     monkeypatch.setattr(mcp_server, "_alive", lambda pid: False)
-    (d / "log.txt").write_text("=== ezv revise r x\nrevise ✓ 1 scene changed (1)\n  - scene 1\n")
+    (d / "log.txt").write_text("=== ezv revise r x\n  - scene 1\nrevise ✓ 1 scene changed (1)\n")
     st = mcp_server.status("r")
-    assert st["job"] == "revise" and st["error"] is None
+    assert st["job"] == "revise" and st["error"] is None and mcp_server.status("r", 1)["error"] is None  # the list reads fewer lines
     (d / "log.txt").write_text("=== ezv revise r x\nrevise ✓ 1 scene changed\n=== ezv revise r y\nthe change broke the plan's check and was dropped: scene 0\n")
     assert mcp_server.status("r")["error"].startswith("the change broke")
     names = {t.name for t in asyncio.run(mcp_server.build().list_tools())}

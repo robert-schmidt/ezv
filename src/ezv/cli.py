@@ -186,8 +186,7 @@ def main(argv=None):
     elif a.cmd == "revise":
         from . import writer
         d = config.video_dir(a.slug)
-        if writer.revise(d, engine.load(d), " ".join(a.change)):
-            print(f"next: `ezv check {d.name}` (what the change costs), then `ezv run {d.name}`")
+        writer.revise(d, engine.load(d), " ".join(a.change))
     elif a.cmd == "undo":
         from . import writer
         d = config.video_dir(a.slug)

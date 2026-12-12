@@ -304,10 +304,10 @@ def revise(d, plan, request) -> list:
     plan["revision"] = {"asked": request[:4000], "changes": notes[:20], "scenes": changed}
     keep(d, plan)
     left = engine.estimate(engine.norm(plan), d)
-    print(f"revise ✓ {len(changed)} scene{'s' * (len(changed) != 1)} changed" + (f" ({', '.join(map(str, changed))})" if changed else "")
-          + f" · to make the change ${left['total']:.2f} · `ezv undo {d.name}` takes it back")
     for n in notes[:20]:
         print(f"  - {n}")
+    print(f"revise ✓ {len(changed)} scene{'s' * (len(changed) != 1)} changed" + (f" ({', '.join(map(str, changed))})" if changed else "")  # the last line: ezv_status reads it
+          + f" · to make the change ${left['total']:.2f} (`ezv check {d.name}`, then `ezv run {d.name}`) · `ezv undo {d.name}` takes it back")
     return changed
 
 

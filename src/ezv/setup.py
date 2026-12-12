@@ -4,6 +4,7 @@ import filecmp
 import getpass
 import hashlib
 import http.server
+import os
 import secrets
 import shutil
 import subprocess
@@ -105,6 +106,8 @@ def login(browser=True, wait=600) -> Path:
     cfg["openrouter_api_key"] = api.exchange(got["code"], verifier)
     f = config.save(cfg)
     print(f"signed in ✓ the key OpenRouter made for ezv is stored in {f}")
+    if os.environ.get("OPENROUTER_API_KEY"):
+        print("  ! OPENROUTER_API_KEY is set in this shell and is used before the stored key: unset it to use the one you just signed in with")
     return f
 
 

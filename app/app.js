@@ -333,15 +333,15 @@ function renderChange() {
   const { check: c, has, st } = S.v, box = $('#change');
   if (!box || !has || st.running) return;
   box.hidden = false;
-  if (!can() || !c?.scenes) {
+  if (!can()) {
     box.innerHTML = `<h2>Change something</h2><p class="from">Changing a written video needs a newer ezv command line than ${esc(S.app.version || 'this one')}. <button data-view="settings">Update it in Settings</button></p>`;
     return;
   }
   box.innerHTML = `<h2>Change something</h2>
     <form id="revise"><textarea name="change" rows="2" required placeholder="Say what to change: make the opening shorter, set scene 3 at night, a calmer voice"></textarea>
       <p class="row"><button class="primary">Rewrite it</button><button type="button" data-act="scenes">Edit the scenes yourself</button>
-        ${c.undo ? '<button type="button" class="quiet" data-act="undo">Undo the last change</button>' : ''}</p></form>
-    <p class="hint">Rewriting costs ${about(c.revise_usd)}. You then see what changed, and what making it again costs, before anything is made.
+        ${c?.undo ? '<button type="button" class="quiet" data-act="undo">Undo the last change</button>' : ''}</p></form>
+    <p class="hint">Rewriting costs ${about(c?.revise_usd)}. You then see what changed, and what making it again costs, before anything is made.
       Editing the scenes yourself is free. Only what changes is paid for again.</p>`;
 }
 
@@ -355,7 +355,7 @@ function renderScenes() {
     <form id="edit">${plan.scenes.map((s, i) => {
     const made = info[i] || {}, drawn = ['image', 'video', 'talk', 't2v'].includes(s.show) && s.prompt && !s.file;
     return `<fieldset class="scene"><legend>Scene ${i + 1}, ${esc(KINDS[s.show] || s.show)}${made.todo?.length ? `<span>to make: ${esc(made.todo.join(', '))}</span>` : ''}</legend>
-      ${made.still ? `<img src="${media(S.slug, made.still, stamp)}" alt="The picture of scene ${i + 1}" loading="lazy">` : '<i></i>'}
+      ${made.still ? `<img src="${esc(media(S.slug, made.still, stamp))}" alt="The picture of scene ${i + 1}" loading="lazy">` : '<i></i>'}
       <div>${field(i, s, 'say', 'Says', 2)}${field(i, s, 'text', 'Text on screen', 0)}${field(i, s, 'prompt', 'Shows', 3)}${field(i, s, 'action', 'What moves', 0)}
         ${drawn ? `<label class="tick"><input type="checkbox" name="redo-${i}"> Make this ${s.show === 't2v' ? 'clip' : s.show === 'video' ? 'picture and its clip' : 'picture'} again from the same words</label>` : ''}</div>
     </fieldset>`;
@@ -510,12 +510,13 @@ const ACTS = {
     S.signin = true;
     if (S.view === 'settings') renderSettings();
     const r = await ezv.login();
+    const gaveUp = S.signin === 'cancelled';
     S.signin = false;
     if (r.ok) await reload();
     if (S.view === 'settings') renderSettings();
-    toast(r.ok ? 'Signed in. OpenRouter made a key for ezv on this computer.' : `Not signed in. ${r.error || ''}`);
+    toast(r.ok ? 'Signed in. OpenRouter made a key for ezv on this computer.' : gaveUp ? 'The sign-in was cancelled. Nothing was changed.' : `Not signed in. ${r.error || ''}`);
   },
-  cancelLogin: () => ezv.cancelLogin(),
+  cancelLogin: () => { S.signin = 'cancelled'; return ezv.cancelLogin(); },
   undo: async () => { await tool('ezv_undo', { slug: S.slug }); toast('The script from before the last change is back. Undo again to return to the change.'); refreshVideo(true); },
   render: async () => { await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
   stop: async () => { await tool('ezv_stop', { slug: S.slug }); refreshVideo(); },

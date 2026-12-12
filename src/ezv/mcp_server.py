@@ -107,9 +107,9 @@ def status(slug, lines=25) -> dict:
     err = st.get("error")
     written = (d / "plan.json").exists() and json.loads((d / "plan.json").read_text()).get("scenes")
     kind = (job.get("args") or [None])[0]  # script | make | run | revise
-    mine = log[max((i for i, x in enumerate(log) if x.startswith("===")), default=-1) + 1:]  # this job's lines
-    if job and not running and not err and (st.get("stage") not in (None, "done") or not written or (kind == "revise" and not any(x.startswith("revise ✓") for x in mine))):
-        err = next((x.strip() for x in reversed(log) if x.strip()), "the job ended early")  # it died without a word in status.json
+    last = next((x.strip() for x in reversed(log) if x.strip()), "")
+    if job and not running and not err and (st.get("stage") not in (None, "done") or not written or (kind == "revise" and not last.startswith("revise ✓"))):
+        err = last or "the job ended early"  # it died without a word in status.json (a revise that worked ends on its ✓ line)
     out = d / "out"
     return {"slug": d.name, "folder": str(d), "running": running, "job": kind, "stage": st.get("stage"), "error": err,
             "spent_usd": round(engine.api.spent(d), 3), "plan": str(d / "plan.json") if (d / "plan.json").exists() else None,
@@ -204,7 +204,7 @@ def build() -> MCPServer:
         ok, report = _captured(lambda: engine.check(d, plan, online=online))
         from . import writer
         out = {"ok": bool(ok), "report": report, "spent": round(engine.api.spent(d), 4), "budget": plan["settings"]["max_cost"],
-               "stale": engine.stale(d, plan), "revise_usd": writer.revise_usd(d), "undo": (d / "plan.prev.json").exists()}
+               "stale": engine.stale(d), "revise_usd": writer.revise_usd(d), "undo": (d / "plan.prev.json").exists()}
         try:
             out |= {"estimate": engine.estimate(plan), "left": engine.estimate(plan, d), "scenes": engine.scenes(d, plan)}
         except (KeyError, TypeError, AttributeError):  # a plan too broken to price: the report says what is wrong with it

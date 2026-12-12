@@ -105,6 +105,14 @@ anyway). The app keeps itself up to date from there.
 </tr>
 </table>
 
+<table>
+<tr>
+<td width="33%"><img src="docs/app-change.jpg" alt="Changing a finished video: a box to say what to change, and under it the price of making only what changed"></td>
+<td width="33%"><img src="docs/app-scenes.jpg" alt="The scenes of a video, each with its picture, what it says and what it shows, ready to edit"></td>
+<td width="33%"><img src="docs/app-post.jpg" alt="Post it: the title, description and tags for YouTube with a Copy button each, and TikTok and Instagram below"></td>
+</tr>
+</table>
+
 The app holds no video logic of its own. Every button is a call to `ezv mcp`, the same server AI tools use, so the app and the
 command line always agree and updating ezv (Settings → Update, or `uv tool upgrade ezv-video`) updates what the app can do.
 

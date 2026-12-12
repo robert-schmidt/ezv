@@ -63,6 +63,12 @@ module.exports = async (win, app, asked) => {
     // sign in with OpenRouter: the browser comes back to this computer with a code that only the waiting `ezv login` can use
     await click('#signin [data-act=login]');
     await until('the sign-in to wait for the browser', `document.querySelector('#signin .live')`);
+    await click('#signin [data-act=cancelLogin]');
+    await until('the cancelled sign-in', `/cancelled/.test(document.querySelector('#toast').textContent) && document.querySelector('#signin [data-act=login]')`);
+    ok(true, 'a sign-in can be given up, and says nothing was changed');
+    asked.login = '';
+    await click('#signin [data-act=login]');
+    await until('the sign-in to wait again', `document.querySelector('#signin .live')`);
     for (const t = Date.now(); !asked.login; await sleep(200)) if (Date.now() - t > 15000) throw new Error('no sign-in address');
     const auth = new URL(asked.login), back = new URL(auth.searchParams.get('callback_url'));
     ok(auth.origin === 'https://openrouter.ai' && auth.pathname === '/auth' && auth.searchParams.get('code_challenge_method') === 'S256' && back.hostname === 'localhost', `Sign in opens OpenRouter's own page, which answers to this computer only: ${auth.origin}${auth.pathname} → ${back.origin}`);
@@ -130,6 +136,8 @@ module.exports = async (win, app, asked) => {
     await js(`const f = document.querySelector('#edit'), el = [...f.querySelectorAll('.scene')].find((s) => /, picture/.test(s.querySelector('legend').textContent)).querySelector('textarea[name^=prompt]'); el.value += ' at dusk'; f.requestSubmit()`);
     await until('the price of the change', `document.querySelector('#estimate h2')?.textContent === 'The video is older than its script' && document.querySelector('#estimate .price b')`, 60000);
     ok(/pictures/i.test(await text('#estimate .from')) && !/voices|clips/i.test(await text('#estimate .from')), `one changed picture is priced alone: ${(await text('#estimate .price')).trim()}. ${(await text('#estimate .from')).split('.')[0]}`);
+    // the test key has no balance to read: the picture is taken as someone who is signed in sees it
+    await js(`[...document.querySelectorAll('#estimate .notes li')].filter((li) => /read the OpenRouter balance/.test(li.textContent)).forEach((li) => li.remove())`);
     await shot('5e-price-of-change');
     asked.refuse = true;
     await click('#estimate [data-act=run]');
