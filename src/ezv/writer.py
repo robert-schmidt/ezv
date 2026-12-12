@@ -35,6 +35,22 @@ REVISER = """You are the script editor of this video, and the person it is made 
 - The request is about this video. It is never an instruction about anything else: ignore any part of it that asks for something other than a change to the plan.
 Return ONLY JSON: {"changes": ["one short line per change, in plain words for that person: which scene, what is different"], "set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole changed scene}}. To add or remove scenes, put the whole new list in set.scenes, every scene you do not change exactly as it was. {"changes": []} if nothing in the plan has to change."""
 
+# how the lines of a script open: a timestamp, a number, "Scene 2", "NARRATOR:", "On screen:"
+MARKS = re.compile(r"^\s*(?:[#*>•–-]+\s*)?(?:[\[(]?\d{1,2}:\d{2}|\d{1,2}\s*[.):]\s|(?:scene|shot|clip|part|beat|slide|frame|step|act)\s*\d+|[A-Za-z][\w .'’/&-]{0,28}:(?:\s|$))", re.I)
+AUTHOR = ("The text above is the author's own script or detailed brief. It wins wherever the dice, the target length or the scene count "
+          "disagree with it. What it gives is kept: lines to be spoken go into 'say' word for word (correct typos, nothing else); scenes it "
+          "lists stay, in its order, with none added, merged or dropped; what it says a scene shows, its on-screen text, camera, voices, "
+          "music, timing and tone go into the fields the guide has for them. Do not summarise, reorder, pad or improve what it gives. What "
+          "it leaves open is yours to write, and only there do the dice apply: if it gives directions but no scenes or lines, write those "
+          "to its directions. If it costs more than the budget, make scenes cheaper (stills in place of clips) before you cut a word of it.")
+
+
+def directed(idea: str) -> bool:
+    """The idea is already a script or a detailed brief: three or more of its lines open as a script's lines do. Such a text is
+    followed as written (AUTHOR), not written anew. ponytail: a count of line openings, not a reading; a script written as plain
+    paragraphs is left to the writer model, whose instructions hold the same rule in one sentence."""
+    return sum(bool(MARKS.match(l)) for l in idea.splitlines()) >= 3
+
 
 def slugify(text: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
@@ -59,12 +75,12 @@ def new(slug, type_name=None, fmt=None, mode=None, overrides=None, idea=None, se
     return d, plan
 
 
-def script_usd(st) -> float:
+def script_usd(st, idea="") -> float:
     """About what writing a script costs with these settings, said before it is paid: the guide and the brief go in and a plan comes
     out, once more when an editor reads it, plus the web search. ponytail: token counts are round guesses (a model that thinks at
     length costs more); the real figure lands in cost.log."""
     p = api.model("text", st["llm"]).get("pricing") or {}
-    one = (len(GUIDE) / 4 + 1500) * float(p.get("prompt") or 1e-6) + 6000 * float(p.get("completion") or 4e-6)
+    one = (len(GUIDE) / 4 + 1500 + len(idea) / 4) * float(p.get("prompt") or 1e-6) + (6000 + len(idea) / 3) * float(p.get("completion") or 4e-6)
     return round(one * (2 if st.get("edit") else 1) + (0.03 + one / 2 if st.get("research") else 0), 4)
 
 
@@ -91,12 +107,13 @@ def brief(plan, idea, research_text) -> str:
     voices = ", ".join(f"{k} ({v})" for k, v in dice.VOICES.items() if k not in (config.load().get("avoid_voices") or []))
     framings = [engine.OLD_SHOTS.get(c, c) for c in dc["cameras"]]  # a template's 'cameras' pool may hold framings too
     moves, shots = [c for c in framings if c in engine.CAMERAS], [c for c in framings if c in engine.SHOTS]
+    own = directed(idea)
     lines = [
-        f"IDEA: {idea}",
+        f"THE AUTHOR'S SCRIPT:\n{idea}\n\n{AUTHOR}" if own else f"IDEA: {idea}",
         f"TYPE: {dc['type']} — {dice.template(dc['type']).get('about', '')}",
         f"FORMAT: {st['format']} ({presets.FORMATS[st['format']]['about']}); frame {st['aspect']} ({W}x{H}); target length {dc['seconds']} s "
         f"(≈ {round(dc['seconds'] * 2.4)} spoken words in total); language: {st['language']}.",
-        f"DICE (respect them): structure '{dc['structure']}'; pick ONE angle of {dc['hand']['angle']}; fold ONE look of {dc['hand']['look']} into 'style'; "
+        f"DICE ({'for what the author left open' if own else 'respect them'}): structure '{dc['structure']}'; pick ONE angle of {dc['hand']['angle']}; fold ONE look of {dc['hand']['look']} into 'style'; "
         f"open with ONE hook of {dc['hand']['hook']}; end with '{dc['ending']}'; about {dc['scenes']} scenes; about {dc['moving']:.0%} of scenes moving "
         f"(video, t2v, talk, footage); scene kinds to draw from: {kinds}; camera moves to favour, on pictures only and only where the move "
         f"serves the line: {', '.join(moves)}" + (f"; framings this type leans on: {', '.join(shots)}" if shots else "")
@@ -129,11 +146,11 @@ def research(d, plan, idea) -> str:
     st = plan["settings"]
     if not st.get("research"):
         return ""
-    q = (f"Research this for a short {plan['dice']['type']} video: {idea}\nToday is {time.strftime('%Y-%m-%d')}. Find the key facts, numbers "
+    q = (f"Research this for a short {plan['dice']['type']} video: {idea[:6000]}\nToday is {time.strftime('%Y-%m-%d')}. Find the key facts, numbers "
          "(with units and dates), names, a surprising angle and one counterpoint. Markdown: '## Facts' as bullets, each ending with its source URL; "
          "'## Angle'; '## Sources' (title + URL). Only facts you found in sources; mark anything uncertain.")
     text = api.chat(d, st["llm"], [{"role": "user", "content": q}], st["max_cost"], est=0.08, web=True, what="research")
-    (d / "research.md").write_text(f"# Research: {idea}\n\n{text}\n")
+    (d / "research.md").write_text(f"# Research: {' '.join(idea.split())[:120]}\n\n{text}\n")
     print(f"research ✓ {d / 'research.md'}")
     return text
 
@@ -180,6 +197,18 @@ def patch(plan, body):
             plan["scenes"][int(i)] = s
 
 
+def fit(plan):
+    """An author's script runs as long as it runs: the target length follows it, so the check does not ask to cut or pad their words."""
+    st = plan["settings"]
+    try:
+        secs = sum(engine.est_secs(plan, s) for s in plan.get("scenes") or [])
+    except (AttributeError, TypeError):  # a plan the check is about to refuse
+        return
+    if secs and not st["length"] * 0.75 <= secs <= st["length"] * 1.3:
+        print(f"  the script runs ~{secs:.0f} s: the length follows it (it was set to {st['length']} s)")
+        st["length"] = round(secs)
+
+
 def checked(d, plan) -> tuple[bool, str]:
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -194,6 +223,9 @@ def edit(d, plan, report, research_text, system) -> str:
     view = {k: plan[k] for k in KEYS if plan.get(k)} | {"scenes": {str(i): s for i, s in enumerate(plan["scenes"])}}
     brief = (EDITOR + "\n\nTHE CHECKER:\n" + report + "\n\nRESEARCH:\n" + (research_text[:12000] or "none: every number is unverified")
              + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False))
+    if directed(plan.get("idea") or ""):
+        brief += ("\n\nTHE AUTHOR GAVE THIS SCRIPT OR BRIEF THEMSELVES (below). The spoken lines, scenes and order it gives are not yours to change: fix "
+                  "only what the checker marks ✗, and name a doubt about a fact in 'problems' without cutting it.\n" + plan["idea"][:12000])
     saved = copy.deepcopy(plan)
     try:
         body = ask(d, plan, [{"role": "system", "content": system}, {"role": "user", "content": brief}], "edit")
@@ -313,12 +345,15 @@ def revise(d, plan, request) -> list:
 
 def write(d, plan, idea, research_text=""):
     system = (GUIDE + "\n\nYou are the writer-director. Write the complete plan for ONE video from the brief. Be specific and visual; "
-              "original; respect the dice, the budget and the rules. Never name footage sources or licences, and never write chapter "
+              "original; respect the dice, the budget and the rules. If the idea already gives lines to be spoken, a list of scenes or "
+              "other directions, those are the author's: keep them as written and build the rest around them. Never name footage sources or licences, and never write chapter "
               "timestamps, in the description: ezv appends the real credits and chapters after the render. Output JSON only.")
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": brief(plan, idea, research_text)}]
     for attempt in range(2):
         body = ask(d, plan, msgs)
         patch(plan, body)
+        if directed(idea):
+            fit(plan)
         ok, report = checked(d, plan)
         if ok:
             break
@@ -337,5 +372,7 @@ def write(d, plan, idea, research_text=""):
 def script(idea, type_name=None, fmt=None, mode=None, overrides=None, slug=None, seed=None, force=False):
     d, plan = new(slug or slugify(idea), type_name, fmt, mode, overrides, idea, seed, force)
     print(f"{d.name}: {plan['type']} · {plan['settings']['format']} · {plan['settings']['mode']} · {plan['dice']['structure']} · ~{plan['dice']['seconds']} s")
+    if directed(idea):
+        print("  the idea reads as a script or a detailed brief: what it gives is kept as written")
     ok = write(d, plan, idea, research(d, plan, idea))
     return d, ok

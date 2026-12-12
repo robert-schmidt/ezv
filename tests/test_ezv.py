@@ -483,3 +483,37 @@ def test_signing_in_with_openrouter_stores_a_key_nobody_saw(home, monkeypatch, c
     assert sent[0].full_url == "https://openrouter.ai/api/v1/auth/keys" and body["code"] == "the-code" and not sent[0].has_header("Authorization")
     assert base64.urlsafe_b64encode(hashlib.sha256(body["code_verifier"].encode()).digest()).rstrip(b"=").decode() == q["code_challenge"]
     assert "sk-or-v1" not in said + capsys.readouterr().out  # the key is stored, never shown
+
+
+def test_a_script_that_is_already_written_is_followed_not_rewritten(home, monkeypatch):
+    from ezv import mcp_server
+    script = "Scene 1: a lighthouse at dusk, wide.\nNARRATOR: The lamp has not gone out in ninety years.\n[0:06] On screen: 1934\nScene 2: the keeper climbs.\nNARRATOR: Tonight it will."
+    assert writer.directed(script) and writer.directed("1. Grind too fine\n2. Water too hot\n3. Pour too fast")
+    for plain in ("Why the sea is salty", "A lighthouse keeper and her cat.\nThey ride out a storm.\nMake it warm and a little funny.", "See https://example.org/a: b\nand more"):
+        assert not writer.directed(plain)
+    d, plan = writer.new("own", "explainer", "short", "low", idea=script, seed=1)
+    b = writer.brief(plan, script, "")
+    assert b.startswith("THE AUTHOR'S SCRIPT:\n" + script) and "word for word" in b and "DICE (for what the author left open)" in b
+    assert writer.brief(plan, "Why the sea is salty", "").startswith("IDEA: Why the sea is salty") and "DICE (respect them)" in writer.brief(plan, "Why the sea is salty", "")
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "say": "The lamp has not gone out in ninety years.", "prompt": "a lighthouse"}]}
+    asked = []
+    monkeypatch.setattr(api, "chat", lambda d, model, messages, *a, **k: asked.append(messages[-1]["content"]) or json.dumps({"problems": []}))
+    writer.edit(d, plan, "", "", "system")
+    assert "THE AUTHOR GAVE THIS SCRIPT OR BRIEF THEMSELVES" in asked[0] and "Tonight it will." in asked[0]  # the editor is told whose lines they are
+    long = "A very long brief. " * 900  # a long idea is one short line of the job's log, and whole in the plan
+    monkeypatch.setattr(mcp_server.subprocess, "Popen", lambda *a, **k: type("P", (), {"pid": 1})())
+    mcp_server._spawn("big", ["script", long + "\nwith a second line", "--slug", "big"])
+    head = (config.video_dir("big") / "log.txt").read_text().strip().splitlines()
+    assert len(head) == 1 and len(head[0]) < 300 and head[0].endswith("… --slug big")
+    assert writer.script_usd(plan["settings"], long) > writer.script_usd(plan["settings"])
+    from ezv import cli
+    assert mcp_server._idea("big", "Why the sea is salty") == "Why the sea is salty"
+    for text in (script, long, "- a list item first"):  # many lines, long, or opening like a flag: by file
+        ref = mcp_server._idea("big", text)
+        assert ref == f"@{config.video_dir('big') / 'idea.txt'}" and cli.idea_of(ref) == text.strip()
+    assert cli.idea_of("@nobody's handle, explained") == "@nobody's handle, explained"
+    plan["settings"]["length"], plan["scenes"] = 45, [{"show": "image", "say": "word " * 400, "prompt": "p"}]
+    writer.fit(plan)
+    assert plan["settings"]["length"] > 100  # the author's script sets the length, not the dice
+    plan["scenes"] = [{"show": "image", "say": None}]
+    writer.fit(plan)  # a broken plan is the check's to refuse

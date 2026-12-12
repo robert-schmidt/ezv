@@ -5,6 +5,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const money = (n) => '$' + Number(n || 0).toFixed(2);
 const about = (n) => (n === undefined || n === null ? 'a few cents' : n < 0.01 ? 'under $0.01' : `about ${money(n)}`);
 const cap = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
+const short = (s) => { const t = String(s || '').trim().split('\n')[0]; return t.length > 90 ? `${t.slice(0, 88)}…` : t; };  // a long prompt, as a title
 const media = (slug, rel, t = '') => `media://v/${encodeURIComponent(slug)}/${rel}${t ? '?t=' + encodeURIComponent(t) : ''}`;
 const main = $('#main');
 
@@ -50,7 +51,12 @@ async function pay(usd, verb, more = '') {
   return ezv.confirm(`${verb} for ${about(usd)}?`, `It is paid from your OpenRouter credit${S.credit ? `, which has $${S.credit} left` : ''}. ${more}`.trim(), verb);
 }
 // changing a written video, undo and posting arrived in ezv 0.3.0: an older command line is offered its update instead
-const can = () => { const [a, b] = String(S.app.version || '0.0').split('.').map(Number); return a > 0 || b >= 3; };
+const cli = (...want) => {  // is the command line at least this version?
+  const have = String(S.app.version || '0').split('.').map(Number);
+  for (let i = 0; i < want.length; i++) if ((have[i] || 0) !== want[i]) return (have[i] || 0) > want[i];
+  return true;
+};
+const can = () => cli(0, 3);
 
 // ---- what is missing before a first video
 function problems() {
@@ -113,10 +119,11 @@ async function refreshList() {
 }
 
 function renderSide() {
-  const rows = [...(S.pending ? [{ slug: S.pending.slug, title: S.pending.idea, running: true }] : []), ...S.videos];
+  const rows = [...(S.pending ? [{ slug: S.pending.slug, title: short(S.pending.idea), running: true }] : []), ...S.videos];
   $('#videos').innerHTML = rows.map((v) => {
     const state = v.running ? ['Working', 'run'] : v.error ? ['Stopped', 'bad'] : v.stage === 'done' ? [money(v.spent_usd), ''] : ['Script ready', ''];
-    return `<button class="vid${S.view === 'video' && S.slug === v.slug ? ' on' : ''}" data-slug="${esc(v.slug)}">
+    return `<button class="vid${S.view === 'video' && S.slug === v.slug ? ' on' : ''}" data-slug="${esc(v.slug)}" title="${esc(v.title || v.slug)}">
+      ${v.thumb ? `<img src="${esc(media(v.slug, v.thumb))}" alt="" loading="lazy">` : '<i></i>'}
       <span class="t">${esc(v.title || v.slug)}</span><span class="s ${state[1]}">${state[0]}</span></button>`;
   }).join('') || '<p class="empty">The videos you make are kept here.</p>';
   document.querySelectorAll('#side [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
@@ -124,6 +131,7 @@ function renderSide() {
 
 function show(view, slug) {
   clearTimeout(S.timer);
+  $('#toast').hidden = true;  // a note about the screen being left
   S.view = view;
   S.slug = slug || null;
   S.v = null;
@@ -141,7 +149,8 @@ function renderNew() {
     <h1>What should the video be about?</h1>
     ${miss.length ? `<div class="notice"><p>Before the first video: ${miss.map(esc).join(' ')}</p><button data-view="settings">Finish setup</button></div>` : ''}
     <form id="idea">
-      <textarea name="idea" rows="3" placeholder="One line is enough." required ${miss.length ? 'disabled' : 'autofocus'}>${esc(d.idea || '')}</textarea>
+      <textarea name="idea" rows="3" placeholder="One line is enough, but you can use complex prompts too." required ${miss.length ? 'disabled' : 'autofocus'}>${esc(d.idea || '')}</textarea>
+      <p class="hint" id="reads">${READS}</p>
       ${o ? `<div class="shape">
         ${pick('type', o.types, 'Kind')}${pick('format', o.formats, 'Shape')}${pick('mode', o.modes, 'Quality')}
         <label>Length, seconds<input name="length" type="number" min="8" max="1200" step="1" value="${esc(d.length || '')}"></label>
@@ -149,7 +158,7 @@ function renderNew() {
       </div>
       <p class="about" id="about"></p>` : ''}
       <div class="go">
-        <button class="primary" name="go" value="script" ${miss.length ? 'disabled' : ''}>Write the script</button>
+        <button class="primary" name="go" value="script" title="Ctrl/⌘ Enter" ${miss.length ? 'disabled' : ''}>Write the script</button>
         <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
       </div>
       <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
@@ -161,15 +170,19 @@ function renderNew() {
   if (o) shape();
 }
 
-// the chosen kind, shape and quality in the CLI's own words, and what "auto" will come to
+// the chosen kind, shape and quality in the CLI's own words, what "auto" will come to, and how the CLI reads the text typed so far
+const READS = 'A brief or a whole script can be pasted here, or dropped as a text file.';
 async function shape() {
-  const f = $('#idea'), o = S.options;
+  const f = $('#idea'), o = S.options, n = shape.n = (shape.n || 0) + 1;
   if (!f?.mode) return;
   for (const k of ['idea', 'type', 'format', 'mode', 'length', 'max_cost']) S.draft[k] = f[k].value;
   $('#about').innerHTML = [o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(t)}</span>`).join('');
-  const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value }).catch(() => null);
-  if (r && $('#idea') === f) {
-    f.length.placeholder = `${r.settings.length}`;
+  const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0;
+  const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}) }).catch(() => null);
+  if (r && $('#idea') === f && n === shape.n) {
+    $('#reads').textContent = r.directed ? `${count} words. This reads as a script or a detailed brief: ezv keeps what it gives as written (lines, scenes, order, directions) and writes only what it leaves open.`
+      : count >= 80 ? `${count} words. A long prompt is read whole, and the directions in it are followed.` : READS;
+    f.length.placeholder = r.directed ? 'as written' : `${r.settings.length}`;
     f.max_cost.placeholder = Number(r.settings.max_cost).toFixed(2);
     S.draft.script_usd = r.script_usd;
     $('#scriptcost').textContent = `The script costs ${about(r.script_usd)}.`;
@@ -237,11 +250,12 @@ function renderVideo() {
   const idea = plan?.idea || (S.pending?.slug === st.slug ? S.pending.idea : '');
   main.innerHTML = `<div class="thread">
     <header class="head">
-      <h1>${esc(plan?.title || idea || st.slug)}</h1>
+      <h1>${esc(plan?.title || short(idea) || st.slug)}</h1>
       <p class="tags">${[plan?.type, set.format, set.aspect, set.mode && `${set.mode} quality`].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join('')}
         <span class="spent" id="spent" title="Paid from your OpenRouter credit"></span></p>
     </header>
-    ${idea ? `<p class="said">${esc(idea)}</p>` : ''}
+    ${idea ? `<p class="said${idea.length > 420 || idea.split('\n').length > 6 ? ' clamp' : ''}" id="said">${esc(idea)}</p>` : ''}
+    ${idea.length > 420 || idea.split('\n').length > 6 ? '<p class="row more"><button class="quiet" data-act="said">Show all of it</button></p>' : ''}
     ${script ? `<section class="block"><h2>The script</h2>
       <div class="page clipped" id="page">${screenplay(script)}</div>
       <p class="row"><button class="quiet" data-act="unclip">Read the whole script</button></p>
@@ -289,9 +303,11 @@ function renderProgress() {
   p.hidden = !st.running;
   if (!st.running) return;
   const now = has ? Math.max(1, STEPS.findIndex(([, stages]) => stages.includes(st.stage))) : 0;
+  const mins = st.started ? Math.max(0, Math.round((Date.now() - new Date(st.started.replace(' ', 'T'))) / 60000)) : null;
   p.innerHTML = `<h2>${st.job === 'revise' ? 'Rewriting the script' : has ? 'Making the video' : 'Writing the script'}</h2>
     ${st.job === 'revise' ? '' : `<ol class="strip">${STEPS.map(([name], i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}"${i === now ? ' aria-current="step"' : ''}>${name}</li>`).join('')}</ol>`}
-    <p class="live">${esc(lines.pop() || 'Starting')}</p>
+    <p class="live">${esc(lines.filter((l) => !/^\s*!/.test(l)).pop() || 'Starting')}</p>
+    <p class="from">${mins === null ? '' : mins < 1 ? 'Started just now. ' : `Running for ${mins} min. `}It carries on while you look at other videos.</p>
     <p class="row"><button data-act="stop">Stop</button></p>`;
 }
 
@@ -503,6 +519,7 @@ const ACTS = {
     refreshVideo();
   },
   scenes: () => renderScenes(),
+  said: () => { const open = !$('#said').classList.toggle('clamp'); $('[data-act=said]').textContent = open ? 'Show less' : 'Show all of it'; },
   share: () => ezv.open('share', S.slug),
   closeScenes: () => { $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
   login: async () => {
@@ -577,7 +594,22 @@ document.addEventListener('change', async (e) => {
     S.draft = {};
   }
 });
-document.addEventListener('input', (e) => { if (e.target.form?.id === 'idea') S.draft[e.target.name] = e.target.value; });
+document.addEventListener('input', (e) => {
+  if (e.target.form?.id !== 'idea') return;
+  S.draft[e.target.name] = e.target.value;
+  if (e.target.name === 'idea') { clearTimeout(shape.t); shape.t = setTimeout(shape, 500); }
+});
+
+// a script or a brief kept in a text file can be dropped on the box
+document.addEventListener('dragover', (e) => { if (e.target.closest?.('#idea textarea')) e.preventDefault(); });
+document.addEventListener('drop', async (e) => {
+  const box = e.target.closest?.('#idea textarea'), f = e.dataTransfer?.files?.[0];
+  if (!box || !f) return;
+  e.preventDefault();
+  if (f.size > 200000 || !(f.type.startsWith('text/') || /\.(txt|md|markdown|fountain)$/i.test(f.name))) return toast('That is not a plain text file. A .txt or .md file up to 200 KB can be dropped here.');
+  box.value = (await f.text()).trim();
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+});
 
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;

@@ -21,6 +21,10 @@ button.primary { background: var(--text); color: var(--ink); border-color: var(-
 button.primary:hover { background: #fff; }
 button.quiet { background: none; border-color: transparent; color: var(--mute); padding-inline: 8px; }
 button.quiet:hover { color: var(--text); }
+button.icon { padding: 7px; line-height: 0; }
+button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+* { scrollbar-width: thin; scrollbar-color: #2c3242 transparent; }
+textarea { field-sizing: content; }
 select, input, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
 input[type=number] { width: 100%; }
 label { display: grid; gap: 4px; color: var(--mute); font-size: 12px; }
@@ -40,7 +44,9 @@ details[open] > summary { margin-bottom: 8px; }
 #side .mark { padding: 0 8px; -webkit-app-region: drag; }
 .mac #side { padding-top: 50px; }
 #videos { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; margin-inline: -4px; padding-inline: 4px; }
-.vid { display: grid; gap: 1px; text-align: left; background: none; border-color: transparent; padding: 8px 10px; }
+.vid { display: grid; grid-template-columns: 27px 1fr; gap: 1px 10px; align-items: center; text-align: left; background: none; border-color: transparent; padding: 7px 10px 7px 8px; }
+.vid img, .vid i { grid-row: span 2; width: 27px; height: 36px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
+.vid .t, .vid .s { min-width: 0; }
 .vid:hover, .vid.on { background: var(--raise); border-color: transparent; }
 .vid .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vid .s { font-size: 12px; color: var(--mute); }
@@ -49,7 +55,7 @@ details[open] > summary { margin-bottom: 8px; }
 .vid .s.bad { color: var(--bad); }
 #videos .empty { color: var(--mute); padding: 8px 10px; font-size: 13px; }
 #side footer { display: flex; flex-wrap: wrap; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px; }
-#side footer button.on { color: var(--text); }
+#side footer button.on { color: var(--text); background: var(--raise); }
 #credit { flex-basis: 100%; text-align: left; font-variant-numeric: tabular-nums; }
 .from { color: var(--mute); font-size: 13px; }
 .from button { margin-left: 4px; }
@@ -63,14 +69,16 @@ details[open] > summary { margin-bottom: 8px; }
 .start { max-width: 720px; margin: 0 auto; padding: 14vh 32px 48px; display: grid; gap: 20px; }
 .start h1 { font: 700 38px/1.08 var(--ui); letter-spacing: -.035em; text-wrap: balance; }
 #idea { display: grid; gap: 14px; }
-#idea textarea { font-size: 18px; line-height: 1.4; padding: 16px 18px; border-radius: 14px; resize: none; background: var(--panel); }
+#idea textarea { font-size: 18px; line-height: 1.4; padding: 16px 18px; border-radius: 14px; resize: none; background: var(--panel); min-height: calc(3lh + 34px); max-height: 46vh; }
+#idea #reads { margin-top: -6px; max-width: none; }
 #idea textarea:focus { outline: none; border-color: #4a5268; }
 .shape { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; }
 .about { display: grid; gap: 2px; color: var(--mute); font-size: 13px; min-height: 60px; }
 .go { display: flex; gap: 8px; }
 .go button { padding: 10px 18px; font-size: 15px; }
 .hint { color: var(--mute); font-size: 13px; max-width: 62ch; }
-.ideas { display: flex; flex-wrap: wrap; gap: 4px 2px; margin-left: -8px; }
+.ideas { display: flex; flex-wrap: wrap; gap: 8px; }
+.ideas button { border-color: var(--line); border-radius: 99px; padding: 4px 13px; font-size: 13px; }
 .notice { display: flex; align-items: center; gap: 14px; justify-content: space-between; border: 1px solid var(--amber); border-radius: 12px; padding: 12px 14px; }
 
 /* one video, top to bottom in the order it happened */
@@ -79,7 +87,9 @@ details[open] > summary { margin-bottom: 8px; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; color: var(--mute); font-size: 12px; align-items: center; }
 .tags span:not(.spent) { border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; }
 .tags .spent { margin-left: auto; color: var(--amber); font-variant-numeric: tabular-nums; font-size: 13px; }
-.said { justify-self: end; max-width: 76%; background: var(--raise); border-radius: 16px 16px 4px 16px; padding: 10px 16px; font-size: 15px; }
+.said { justify-self: end; max-width: 76%; background: var(--raise); border-radius: 16px 16px 4px 16px; padding: 10px 16px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.said.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; padding-bottom: 0; border-bottom: 10px solid var(--raise); }  /* the border, not padding: a seventh line would show in padding */
+.more { justify-content: end; margin-top: -22px; }
 .block { display: grid; gap: 12px; }
 .block h2 { font: 600 13px/1.2 var(--ui); color: var(--mute); }
 .block.bad { border-left: 2px solid var(--bad); padding-left: 16px; }
@@ -94,6 +104,7 @@ details[open] > summary { margin-bottom: 8px; }
 .changes { padding-left: 18px; }
 #revise { display: grid; gap: 10px; }
 #revise textarea, .scene textarea, .scene input:not([type=checkbox]) { width: 100%; resize: vertical; }
+#revise textarea { min-height: calc(2lh + 16px); max-height: 40vh; }
 #edit { display: grid; gap: 14px; }
 .scene { display: grid; grid-template-columns: 112px 1fr; gap: 14px; margin: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 14px; min-width: 0; }
 .scene legend { padding: 0 6px; color: var(--mute); font-size: 12px; }
@@ -163,7 +174,7 @@ details[open] > summary { margin-bottom: 8px; }
 .colophon .lead { font-size: 20px; line-height: 1.35; letter-spacing: -.015em; max-width: 30ch; }
 .versions { color: var(--mute); font-size: 13px; }
 
-#toast { position: fixed; right: 20px; bottom: 20px; max-width: 440px; background: var(--raise); border: 1px solid var(--line); border-left: 2px solid var(--amber); border-radius: 8px; padding: 10px 14px; box-shadow: 0 10px 30px #0009; }
+#toast { position: fixed; right: 20px; top: 20px; max-width: 440px; background: var(--raise); border: 1px solid var(--line); border-left: 2px solid var(--amber); border-radius: 8px; padding: 10px 14px; box-shadow: 0 10px 30px #0009; }
 
 @keyframes pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }

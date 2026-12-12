@@ -39,6 +39,10 @@ module.exports = async (win, app, asked) => {
     await until('the first screen', `document.querySelector('.start h1')`);
     ok((await text('.notice p')).includes('not signed in to OpenRouter'), 'before signing in the first screen says so and offers setup');
     ok(await js(`return document.querySelector('#idea textarea').disabled`), 'and nothing can be started');
+    ok(await js(`return ['settings', 'about'].every((v) => { const b = document.querySelector('#side [data-view=' + v + ']'); return b.querySelector('svg') && b.getAttribute('aria-label') && b.title && !b.textContent.trim(); })`),
+      'Settings and About are icons, each with a name for a pointer and for a screen reader');
+    await until('the pictures in the list', `document.querySelector('#videos [data-slug=octopus] img')?.naturalWidth > 0`);
+    ok(true, 'a video in the list shows its first picture');
     await shot('1-first-run');
 
     await click('#videos [data-slug=octopus]');
@@ -48,6 +52,7 @@ module.exports = async (win, app, asked) => {
     ok(Math.abs(at - 20) < 0.5, 'it can be seeked');
     ok(await js(`return document.querySelectorAll('.page .slug').length > 3 && document.querySelectorAll('.page .cue').length > 3`), 'the script reads as a screenplay');
     ok((await text('#spent')).includes('spent'), `spend is shown: ${await text('#spent')}`);
+    await js(`document.querySelector('.head').scrollIntoView()`);  // the picture for the README: the player, not the end of the page
     await shot('2-video');
     await click('[data-act=unclip]');
     await js(`document.querySelector('.page').scrollIntoView()`);
@@ -168,10 +173,45 @@ module.exports = async (win, app, asked) => {
     await sleep(500);
     await until('the writer to start', `document.querySelector('#progress:not([hidden]) .now')?.textContent === 'Script'`);
     ok(/^Write the script for (about \$|under \$|a few cents)/.test(last().message), `writing a script asks first, with its price: ${last().message}`);
+    ok(/Started just now|Running for \d+ min/.test(await text('#progress .from')), `a running job says for how long: ${await text('#progress .from')}`);
     await shot('8-writing');
     await until('the writer to fail', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 180000);
     ok((await text('.block.bad pre')).length > 10, `a failed script says why: ${(await text('.block.bad pre')).split('\n').pop().slice(0, 110)}`);
     await shot('9-failed');
+
+    // a prompt that is already a script: read as one, sent whole, and not shown whole
+    const SCRIPT = ['Scene 1: a lighthouse at dusk, wide shot.', 'NARRATOR: The lamp has not gone out in ninety years.', '[0:06] On screen: 1934',
+      'Scene 2: the keeper climbs the stairs, close on her hands.', 'NARRATOR: Tonight it will.', 'Scene 3: the lamp goes dark. Hold.',
+      'NARRATOR: And the sea will not wait for morning.', 'Music: none until the last line.'].join('\n');
+    const type = (value) => js(`const b = document.querySelector('#idea textarea'); b.value = ${JSON.stringify(value)}; b.dispatchEvent(new Event('input', { bubbles: true }))`);
+    await click('#new');
+    await until('the form again', `document.querySelector('#idea textarea') && document.querySelector('#idea [name=length]').placeholder`);
+    ok((await js(`return document.querySelector('#idea textarea').placeholder`)) === 'One line is enough, but you can use complex prompts too.', 'the box says one line is enough and that more is welcome');
+    const small = await js(`return document.querySelector('#idea textarea').clientHeight`);
+    const cheap = await text('#scriptcost');
+    await type(SCRIPT);
+    await until('the script to be read as one', `/reads as a script/.test(document.querySelector('#reads').textContent)`);
+    ok(await js(`return document.querySelector('#idea [name=length]').placeholder === 'as written'`), `a pasted script is recognised, and its length is its own: ${(await text('#reads')).slice(0, 58)}`);
+    ok(await js(`const b = document.querySelector('#idea textarea'); return b.clientHeight > ${small} && b.scrollHeight <= b.clientHeight + 2`), 'the box grows with the text');
+    await shot('7b-script-pasted');
+    await js(`const dt = new DataTransfer(); dt.items.add(new File(['A very long brief. '.repeat(1500)], 'brief.md', { type: 'text/markdown' }));
+      document.querySelector('#idea textarea').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))`);
+    await until('the dropped file to be counted', `/^6000 words/.test(document.querySelector('#reads').textContent)`);
+    ok(await js(`const b = document.querySelector('#idea textarea'); return b.value.length > 28000 && b.clientHeight < innerHeight * 0.5 && b.scrollHeight > b.clientHeight`),
+      'a dropped text file fills the box, which scrolls instead of taking the window');
+    ok((await text('#scriptcost')) !== cheap || /under/.test(cheap), `a long prompt has its own price: ${await text('#scriptcost')}`);
+    await type(SCRIPT);
+    await until('the script again', `/^\\d+ words\\. This reads as a script/.test(document.querySelector('#reads').textContent)`);
+    await click('#idea button[value=script]');
+    await until('the writer to start on it', `S.view === 'video' && document.querySelector('#said')`);
+    await until('the whole script to reach the plan', `(await ezv.tool('ezv_plan', { slug: S.slug }).catch(() => null))?.idea === ${JSON.stringify(SCRIPT)}`, 60000);
+    const head = await js(`return (await ezv.tool('ezv_status', { slug: S.slug })).log_tail.find((l) => l.startsWith('==='))`);
+    ok(/ezv script @.*idea\.txt --slug/.test(head) && head.length < 400, `a prompt of many lines reaches the writer whole, as a file: ${head.slice(24, 110)}`);
+    ok(await js(`return document.querySelector('#said').classList.contains('clamp') && document.querySelector('.head h1').textContent.length < 100`), 'on its page the long prompt is folded, and the title is its first line');
+    await shot('8b-long-prompt');
+    await click('[data-act=said]');
+    ok(await js(`return !document.querySelector('#said').classList.contains('clamp') && document.querySelector('[data-act=said]').textContent === 'Show less'`), 'and it unfolds');
+    await until('the writer to fail again', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 180000);
 
     // a balance as the CLI reports one (the test key has none), and a new version as the updater reports one
     await click('[data-view=settings]');

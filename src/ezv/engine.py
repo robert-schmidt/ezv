@@ -428,7 +428,7 @@ def estimate(plan, d=None) -> dict:
 def scenes(d, plan) -> list:
     """Scene by scene, what is made (paths inside the video folder) and what a run would still make: what an editor shows beside each
     scene, and how it says what an edit will cost before it is paid for."""
-    rel = lambda f: str(f.relative_to(d)) if f and f.exists() and f.is_relative_to(d) else None
+    rel = lambda f: f.relative_to(d).as_posix() if f and f.exists() and f.is_relative_to(d) else None
     out = []
     for i, s in enumerate(plan["scenes"]):
         still = img_path(d, plan, s) if s.get("show") in DRAWN else None

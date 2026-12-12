@@ -87,8 +87,9 @@ Update with `uv tool upgrade ezv-video`. Remove with `uv tool uninstall ezv-vide
 
 ## The desktop app
 
-For people who would rather not type commands: your videos on the left, one video's story on the right. Type the idea, read
-the script and the price, press Make. Change it afterwards in plain words, or scene by scene, and pay only for what changed.
+For people who would rather not type commands: your videos on the left, one video's story on the right. Type the idea (one
+line is enough; a long brief or a script you already wrote can be pasted or dropped in as a text file), read the script and
+the price, press Make. Change it afterwards in plain words, or scene by scene, and pay only for what changed.
 There is no ezv account, and the key stays on your computer.
 
 **Download:** the [latest release](https://github.com/robert-schmidt/ezv/releases/latest) has a `.dmg` for Apple silicon and
@@ -101,7 +102,7 @@ anyway). The app keeps itself up to date from there.
 <tr>
 <td width="33%"><img src="docs/app-writing.jpg" alt="A video being made: seven steps shown as frames on a strip of film, the current one lit"></td>
 <td width="33%"><img src="docs/app-script.jpg" alt="The script shown as a screenplay page: the argument, scene headings, action lines and each speaker's line"></td>
-<td width="33%"><img src="docs/app-video.jpg" alt="The finished video playing inside the app, with buttons to show the file and to edit it again"></td>
+<td width="33%"><img src="docs/app-video.jpg" alt="A finished video's page: its title and what it cost, the script as a screenplay page, and every picture on one sheet"></td>
 </tr>
 </table>
 
@@ -247,7 +248,7 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 
 | Command | What it does | Cost |
 |---|---|---|
-| `ezv make "<idea>" [shape]` | script + every stage → finished video (`--preview` stops at a half-size preview) | budget |
+| `ezv make "<idea>" [shape]` | script + every stage → finished video (`--preview` stops at a half-size preview). The idea is one line, a brief, or a whole script; `@brief.md` reads it from a file | budget |
 | `ezv script "<idea>" [shape]` | research + plan.json + script.md, then a check | cents |
 | `ezv new <slug> [shape]` | an empty plan with settings and dice, to write yourself | free |
 | `ezv check <slug>` | validate the plan, estimate the cost and what is left to pay, show the balance | free |
@@ -266,6 +267,11 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `ezv mcp` / `ezv mcp-config [tool]` | run the MCP server / print its config for a tool | free |
 
 `[shape]` is `-t <type> -f <format> -m <mode>` plus any setting flag (`ezv make --help`).
+
+**A prompt that is already a script.** When the idea reads as a script or a detailed brief (scenes, timestamps, speakers, "On
+screen:" and the like), ezv follows it instead of writing over it: the lines you gave are spoken word for word, your scenes
+stay in your order, the length is the script's own, and the writer fills in only what you left open (pictures, camera, music).
+`ezv script @my-script.md` reads it from a file.
 
 ## How a video is made
 

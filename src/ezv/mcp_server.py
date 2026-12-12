@@ -39,6 +39,17 @@ def _captured(fn, *a, **k):
     return res, buf.getvalue()
 
 
+def _idea(slug, idea) -> str:
+    """How the idea reaches the job: as it is when it is a line, as a file (`@path`, kept in the video's folder) when it is long, has
+    several lines, or opens like a flag. A command line has a length limit and no place for line breaks."""
+    if len(idea) <= 400 and "\n" not in idea and not idea.startswith(("-", "@")):
+        return idea
+    d = config.video_dir(slug)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "idea.txt").write_text(idea, encoding="utf-8")
+    return f"@{d / 'idea.txt'}"
+
+
 def _shape(type, format, mode, settings) -> list:
     args = []
     for flag, v in (("--type", type), ("--format", format), ("--mode", mode)):
@@ -55,7 +66,8 @@ def _spawn(slug, args) -> dict:
     d = config.video_dir(slug)
     d.mkdir(parents=True, exist_ok=True)
     log = open(d / "log.txt", "a")
-    log.write(f"\n=== {time.strftime('%F %T')} ezv {' '.join(args)}\n")
+    said = " ".join(a if len(a) <= 160 and "\n" not in a else " ".join(a.split())[:160] + "…" for a in args)  # a long idea is one short line of the log
+    log.write(f"\n=== {time.strftime('%F %T')} ezv {said}\n")
     log.flush()
     p = subprocess.Popen([sys.executable, "-m", "ezv.cli", *args], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          cwd=os.getcwd(), env=os.environ | {"PYTHONUNBUFFERED": "1", "EZV_WORKDIR": str(config.workdir())}, start_new_session=True)
@@ -111,7 +123,7 @@ def status(slug, lines=25) -> dict:
     if job and not running and not err and (st.get("stage") not in (None, "done") or not written or (kind == "revise" and not last.startswith("revise ✓"))):
         err = last or "the job ended early"  # it died without a word in status.json (a revise that worked ends on its ✓ line)
     out = d / "out"
-    return {"slug": d.name, "folder": str(d), "running": running, "job": kind, "stage": st.get("stage"), "error": err,
+    return {"slug": d.name, "folder": str(d), "running": running, "job": kind, "started": job.get("started"), "stage": st.get("stage"), "error": err,
             "spent_usd": round(engine.api.spent(d), 3), "plan": str(d / "plan.json") if (d / "plan.json").exists() else None,
             "script": str(d / "script.md") if (d / "script.md").exists() else None,
             "outputs": sorted(str(p) for p in out.glob("*") if p.is_file()) if out.exists() else [], "log_tail": log}
@@ -161,12 +173,14 @@ def build() -> MCPServer:
         return GUIDE
 
     @tool(description="Roll the dice for a video (free): resolved settings plus the random shape (structure, a hand of angles/looks/hooks, cast "
-                          "with voices, theme, music) and `script_usd`, about what writing the script will cost. `settings` overrides any setting, "
+                          "with voices, theme, music) and `script_usd`, about what writing the script will cost. With `idea`, `directed` says whether it "
+                          "reads as a finished script, which the writer then follows as written. `settings` overrides any setting, "
                           "e.g. {\"aspect\": \"1:1\", \"max_cost\": 2}.")
-    def ezv_roll(type: str = "", format: str = "", mode: str = "", settings: dict | None = None) -> dict:
+    def ezv_roll(type: str = "", format: str = "", mode: str = "", settings: dict | None = None, idea: str = "") -> dict:
         from . import writer
         s = presets.resolve(mode or None, format or None, settings)
-        return {"settings": s, "dice": dice.roll(type or config.load()["type"], s), "script_usd": writer.script_usd(s)}
+        return {"settings": s, "dice": dice.roll(type or config.load()["type"], s), "script_usd": writer.script_usd(s, idea),
+                "directed": writer.directed(idea)}
 
     @tool(description="Create a video folder with settings and dice, for you to write the plan yourself (then ezv_plan to save it). Free.")
     def ezv_new(slug: str, type: str = "", format: str = "", mode: str = "", settings: dict | None = None) -> dict:
@@ -232,13 +246,13 @@ def build() -> MCPServer:
         ok, report = _captured(lambda: engine.check(d, engine.load(d), online=False))
         return {"ok": bool(ok), "check": report}
 
-    @tool(description="Write the script from a one-line idea: web research (medium/high), then plan.json + script.md (the screenplay: dialogue, "
+    @tool(description="Write the script from an idea: one line, a detailed brief, or a finished script (followed as written, not rewritten): web research (medium/high), then plan.json + script.md (the screenplay: dialogue, "
                           "on-screen text, camera moves and directions). Costs cents. Runs in the background; waits up to wait_seconds.")
     def ezv_script(idea: str, type: str = "", format: str = "", mode: str = "", settings: dict | None = None, slug: str = "",
                    wait_seconds: int = 240) -> dict:
         from . import writer
         slug = slug or writer.slugify(idea)
-        _spawn(slug, ["script", idea, "--slug", slug, *_shape(type, format, mode, settings)])
+        _spawn(slug, ["script", _idea(slug, idea), "--slug", slug, *_shape(type, format, mode, settings)])
         return _wait(slug, wait_seconds)
 
     @tool(description="Make a whole video: from an `idea` (script + every stage) or an existing `slug` (every stage). Spends up to the plan's "
@@ -249,7 +263,7 @@ def build() -> MCPServer:
         if not (idea or slug):
             raise ToolError("give an idea, or the slug of an existing plan")
         slug = slug or writer.slugify(idea)
-        args = ["make", *([idea] if idea else []), "--slug", slug, *_shape(type, format, mode, settings), *(["--preview"] if preview else [])]
+        args = ["make", *([_idea(slug, idea)] if idea else []), "--slug", slug, *_shape(type, format, mode, settings), *(["--preview"] if preview else [])]
         _spawn(slug, args)
         return _wait(slug, wait_seconds)
 
@@ -280,7 +294,11 @@ def build() -> MCPServer:
         for f in sorted(w.glob("*/plan.json")) if w.exists() else []:
             pl = json.loads(f.read_text())
             st = status(str(f.parent), 3)
-            out.append({"slug": f.parent.name, "title": pl.get("title") or pl.get("idea"), "format": pl.get("settings", {}).get("format"),
+            try:  # the first picture made for it, to tell the videos apart
+                thumb = next((s["still"] for s in engine.scenes(f.parent, engine.load(f.parent)) if s["still"]), None)
+            except Exception:  # a plan half written or broken is still listed
+                thumb = None
+            out.append({"slug": f.parent.name, "title": pl.get("title") or " ".join((pl.get("idea") or "").split())[:120], "thumb": thumb, "format": pl.get("settings", {}).get("format"),
                         "stage": st["stage"] or "planned", "error": st["error"], "spent_usd": st["spent_usd"], "running": st["running"],
                         "updated": time.strftime("%F %T", time.localtime(max(p.stat().st_mtime for p in f.parent.glob("*.json"))))})
         return sorted(out, key=lambda v: v["updated"], reverse=True)
