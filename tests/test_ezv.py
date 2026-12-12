@@ -183,3 +183,25 @@ def test_frame_and_text_lints(home, capsys):
     out = capsys.readouterr().out
     for want in ("two actions in one clip ('then')", "style asks for words", "scenes 0-2: three in a row", "a number with no research", "no 'beats'"):
         assert want in out, want
+
+
+def test_misheard_take_is_read_again_once(home, monkeypatch):
+    w = lambda text: [{"word": x, "start": i, "end": i + 0.5} for i, x in enumerate(text.split())]
+    assert engine.heard(["Ten bees made 2 jars."], w("10 bees made two jars")) == 1.0  # digits against words: the same sounds
+    assert engine.heard(["Honey never spoils."], w("Money never boils")) < 0.85 and engine.heard(["Hi there."], []) == 0.0
+    d, plan = writer.new("v", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "card", "text": "x", "say": "Honey never spoils."}]}
+    readings = iter(["Money never boils", "Honey never spoils", "never called"])
+
+    def tts(d, plan, take):  # stands in for the paid call: a take that isn't there is read (and what was heard in it written)
+        mp3 = d / "audio" / f"{engine.take_id(plan, take)}.mp3"
+        if not mp3.exists():
+            api.save(mp3, b"x"), api.save(mp3.with_suffix(".json"), json.dumps(w(next(readings))).encode())
+        return mp3, json.loads(mp3.with_suffix(".json").read_text())
+    monkeypatch.setattr(engine, "tts", tts)
+    monkeypatch.setattr(engine, "ff", lambda *a: api.save(a[-1], b"wav"))
+    engine.voice(d, plan)
+    tid = engine.take_id(plan, [plan["scenes"][0]])
+    assert json.loads((d / "audio" / f"{tid}.json").read_text())[0]["word"] == "Honey" and (d / "audio" / f"{tid}.retake").exists()
+    engine.voice(d, plan)  # the take is cut: nothing is read a third time
+    assert next(readings) == "never called"

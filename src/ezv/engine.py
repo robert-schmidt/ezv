@@ -611,6 +611,19 @@ def cuts(says, words, fps_=30):
     return out, sm.ratio()
 
 
+NUMBER = re.compile(r"\d|^(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|"
+                    r"ninety|hundred|thousand|million|billion|and|point|percent)$")
+
+
+def heard(says, words) -> float:
+    """How much of the script the transcript holds, 0-1. Numbers are left out when the transcript wrote digits ('ten' and '10' are one
+    sound). ponytail: English number words only; another language's spelled-out numbers can cost one needless retake."""
+    a, b = [t for s in says for t in map(tok, spoken(s).split()) if t], [tok(w["word"]) for w in words if tok(w["word"])]
+    if any(c.isdigit() for t in b for c in t):
+        a, b = [t for t in a if not NUMBER.search(t)], [t for t in b if not NUMBER.search(t)]
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a else 1.0
+
+
 def transcribe(d, f, what):
     r = api.call("/audio/transcriptions", {"model": SCRIBE, "response_format": "verbose_json", "timestamp_granularities[]": "word"}, files={"file": f})
     api.log_cost(d, f"scribe {what}", (r.get("usage") or {}).get("cost", probe(f) / 3600 * 0.4))
@@ -690,8 +703,20 @@ def take_words(d, plan, take):
 
 def voice(d, plan):
     def one(take):
-        tid = take_id(plan, take)
+        tid, says = take_id(plan, take), [s["say"] for s in take]
         mp3, words = tts(d, plan, take)
+        mark, js = d / "audio" / f"{tid}.retake", mp3.with_suffix(".json")
+        if (r := heard(says, words)) < 0.85 and not mark.exists() and not all(audio_path(d, plan, s).exists() for s in take):
+            old = mp3.read_bytes(), js.read_bytes()  # misheard is mostly one bad reading: one more take, ever, and the better one stays
+            mp3.unlink(), js.unlink(), mark.touch()
+            try:
+                again = tts(d, plan, take)[1]
+            except RuntimeError as e:  # no budget for it, or the engine is down: the first take stands
+                again = print(f"  ! no second take of {tid}: {str(e)[:80]}")
+            if again is None or heard(says, again) <= r:
+                save(mp3, old[0]), save(js, old[1])
+            else:
+                words, r = again, heard(says, again)
         src = mp3
         if polish(plan):
             wj, wav = d / "audio" / f"{tid}.v{POLISH_V}.json", d / "audio" / f"{tid}.v{POLISH_V}.wav"
@@ -701,9 +726,9 @@ def voice(d, plan):
                 save(wj, json.dumps(words).encode())
                 words = unpron(plan, words)
             src = wav
-        bounds, ratio = cuts([s["say"] for s in take], words, fps(plan))
-        if ratio < 0.85:
-            print(f"  ! take {tid} ('{take[0]['say'][:40]}…'): transcript matches the script only {ratio:.0%}, listen to it")
+        bounds = cuts(says, words, fps(plan))[0]
+        if r < 0.85:
+            print(f"  ! take {tid} ('{take[0]['say'][:40]}…'): transcript matches the script only {r:.0%} after a second take, listen to it")
         for k, (a, b) in enumerate(zip([0.0] + bounds, bounds + [None])):
             f = audio_path(d, plan, take[k])
             if not f.exists():
