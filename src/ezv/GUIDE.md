@@ -57,14 +57,15 @@ OpenRouter; the edit is rendered locally with Remotion. Each video is a folder: 
     {"beat": 2, "show": "stat", "say": "…", "value": "2.25 billion", "label": "cups of coffee a day", "source": "ICO, 2024"},
     {"beat": 2, "show": "card", "text": "Step 2 · Grind fresh", "bullets": ["…"], "secs": 2}
   ],
-  "thumbnails": [{"scene": 0, "text": "ONE PLANT"}, "or a prompt for a generated YouTube thumbnail"],
+  "thumbnails": [{"scene": 2, "text": "ONE PLANT"}, "or a prompt for a generated YouTube thumbnail"],
   "cutdowns": [{"scenes": [0, 1, 2, 5], "aspect": "9:16", "title": "…"}],
   "outro": "one short line for the end card (a string, not a scene)"
 }
 ```
 
 `cutdowns` (long videos): each is a Short cut from the same assets, the listed scene numbers in that order. `thumbnails`: each is
-a prompt for a generated image, or `{"scene": n, "text": "2-4 words"}`, built free from that scene's still.
+a prompt for a generated image, or `{"scene": n, "text": "2-4 words"}`, built free from that scene's still (an `image`, `video` or
+`talk` scene).
 
 ### The outline (`logic` and `beats`): write it before any scene
 - `logic.question`: what the hook makes the viewer want to know. `logic.answer`: the one sentence they leave with.
