@@ -70,6 +70,8 @@ function credit() {
   $('#credit').textContent = `$${S.credit} credit on OpenRouter`;
 }
 
+const balance = () => ezv.tool('ezv_doctor').then((d) => { S.doctor = d; credit(); }).catch(() => {});
+
 // a newer version of the app: downloaded in the background, installed on restart
 const UPDATE = {
   checking: () => 'Looking for a newer version.',
@@ -210,7 +212,7 @@ async function refreshVideo(full) {
     v.check = null;
     renderVideo();
     if (v.has && !st.running && !v.video) estimate();
-    if (was) { refreshList(); if (!st.running) ezv.tool('ezv_doctor').then((d) => { S.doctor = d; credit(); }).catch(() => {}); }
+    if (was) { refreshList(); if (!st.running) { balance(); setTimeout(balance, 45000); } }  // OpenRouter books a job's cost some seconds late
   } else renderProgress();
   clearTimeout(S.timer);
   if (st.running) S.timer = setTimeout(refreshVideo, 2500);
