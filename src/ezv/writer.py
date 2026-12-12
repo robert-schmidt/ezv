@@ -1,6 +1,8 @@
-"""From a one-line idea to a plan: roll the dice, research (web search through OpenRouter), write the scenes with an LLM
-following GUIDE.md and the type's template, check it, repair once, and print the screenplay (script.md)."""
+"""From a one-line idea to a plan: roll the dice, research (web search through OpenRouter), write the outline and then the scenes with
+an LLM following GUIDE.md and the type's template, check it, repair once, have an editor read it (settings.edit), and print the
+screenplay (script.md)."""
 import contextlib
+import copy
 import io
 import json
 import re
@@ -10,7 +12,19 @@ from pathlib import Path
 from . import api, config, dice, engine, presets
 
 GUIDE = (Path(__file__).parent / "GUIDE.md").read_text()
-KEYS = ("title", "description", "tags", "style", "narrator", "characters", "pron", "scenes", "thumbnails", "cutdowns", "outro")
+# the order the writer answers in: the outline first, so the scenes are written to follow it
+KEYS = ("logic", "beats", "title", "description", "tags", "style", "narrator", "characters", "places", "pron", "scenes", "thumbnails", "cutdowns", "outro")
+PATCH = ('Return ONLY what changes, as one JSON object: {"set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole '
+         'corrected scene}}. To add or remove scenes, put the whole new list in set.scenes.')
+EDITOR = """You are the script editor. Read this plan as a viewer who knows nothing about the subject, then fix it. CHECK, in this order:
+1. The argument: does the video answer logic.question with logic.answer? Does every beat follow from the one before (because / but / therefore)? Name any step a viewer needs that no line says, and any beat the ending doesn't use.
+2. Each line: does it make sense where it stands, to someone who has heard only the lines before it?
+3. Picture and line: does each scene show what its line says, and something the scene before did not? One action per clip, one camera move.
+4. Continuity: the same place and people keep the same 'place', 'cast' and wardrobe words; nobody changes side of the frame within a place.
+5. Truth: every number, date and name is in the research below, or it is cut or softened.
+6. The checker's warnings below: fix what they name.
+Rewrite only the scenes that need it (and 'logic' or 'beats' if the outline itself is wrong); every scene keeps its number.
+Return ONLY JSON: {"problems": ["one per item: the scene and what was wrong"], "set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole corrected scene}}; {"problems": []} if the plan is sound."""
 
 
 def slugify(text: str) -> str:
@@ -57,6 +71,8 @@ def brief(plan, idea, research_text) -> str:
     kinds = ", ".join(f"{k} (weight {v})" for k, v in dc["kinds"].items())
     cast = "\n".join(f"  - {c['id']}: voice '{c['voice']}' ({c['about']}), delivery: {c['delivery']}" for c in dc["cast"])
     voices = ", ".join(f"{k} ({v})" for k, v in dice.VOICES.items() if k not in (config.load().get("avoid_voices") or []))
+    framings = [engine.OLD_SHOTS.get(c, c) for c in dc["cameras"]]  # a template's 'cameras' pool may hold framings too
+    moves, shots = [c for c in framings if c in engine.CAMERAS], [c for c in framings if c in engine.SHOTS]
     lines = [
         f"IDEA: {idea}",
         f"TYPE: {dc['type']} — {dice.template(dc['type']).get('about', '')}",
@@ -64,23 +80,30 @@ def brief(plan, idea, research_text) -> str:
         f"(≈ {round(dc['seconds'] * 2.4)} spoken words in total); language: {st['language']}.",
         f"DICE (respect them): structure '{dc['structure']}'; pick ONE angle of {dc['hand']['angle']}; fold ONE look of {dc['hand']['look']} into 'style'; "
         f"open with ONE hook of {dc['hand']['hook']}; end with '{dc['ending']}'; about {dc['scenes']} scenes; about {dc['moving']:.0%} of scenes moving "
-        f"(video, t2v, talk, footage); scene kinds to draw from: {kinds}; cameras to favour: {', '.join(dc['cameras'])}"
+        f"(video, t2v, talk, footage); scene kinds to draw from: {kinds}; camera moves to favour, on pictures only and only where the move "
+        f"serves the line: {', '.join(moves)}" + (f"; framings this type leans on: {', '.join(shots)}" if shots else "")
         + (f"; you may add per-scene fx from {dc['fx']}" if dc["fx"] else "") + ".",
         f"CAST: {dc['speakers']} speaking voice(s), {dc['characters']} recurring on-screen character(s).",
         cast,
         f"  (all voices: {voices})",
         f"MODE: {st['mode']}. Captions: {dc['captions']}. Chapters: {'yes (scene 0 starts one; 3+ chapters)' if st.get('chapters') else 'no'}. "
-        f"Thumbnails: {st.get('thumbs', 0)}. Real footage: {'allowed via query' if st.get('footage') != 'off' else 'off: generate everything'}.",
+        f"Thumbnails: {st.get('thumbs', 0)}" + (" (the free form: {\"scene\", \"text\"})" if st.get("thumbs") and st["mode"] == "low" else "")
+        + f". Real footage: {'allowed via query' if st.get('footage') != 'off' else 'off: generate everything'}.",
         *budget_lines(plan),
     ]
     if dc.get("guide"):
         lines.append(f"TYPE GUIDE: {dc['guide']}")
     if dc.get("rules"):
         lines.append("RULES: " + " ".join(dc["rules"]))
-    if research_text:
-        lines.append("RESEARCH (use only these facts for numbers, dates and names; cite in 'source'):\n" + research_text[:12000])
-    lines.append("Return ONE JSON object with keys: " + ", ".join(KEYS) + ". 'narrator' = {voice, delivery}. Characters keyed by short ids "
-                 "(each: name, role, look, voice, delivery). No settings or dice keys. No comments, no markdown.")
+    if not re.search(r"eleven-v[34]|fish-audio", st["tts_model"]):
+        lines.append("VOICE ENGINE: reads plain text. No [audio tags] and no *stress* marks.")
+    lines.append("RESEARCH (use only these facts for numbers, dates and names; cite in 'source'):\n" + research_text[:12000] if research_text else
+                 "RESEARCH: none. Use only numbers, dates and names you are sure of, say 'about' where you are not, prefer no stat or chart "
+                 "scene, and never invent a source.")
+    lines.append("Return ONE JSON object with these keys, in this order: " + ", ".join(KEYS) + ". 'logic' and 'beats' come first: they are your "
+                 "outline, and every scene names the beat it shows. 'narrator' = {voice, delivery}. Characters keyed by short ids (each: name, "
+                 "role, look, voice, delivery); places keyed by short ids (each: look, and blocking when two or more people share it). "
+                 "No settings or dice keys. No comments, no markdown.")
     return "\n".join(lines)
 
 
@@ -103,11 +126,11 @@ def parse_json(text) -> dict:
     return json.loads(text[start:end + 1])
 
 
-def ask(d, plan, messages):
+def ask(d, plan, messages, what="script"):
     st, json_mode = plan["settings"], True
     for attempt in range(3):
         try:
-            text = api.chat(d, st["llm"], messages, st["max_cost"], est=0.06, json_mode=json_mode, what="script", max_tokens=16000)
+            text = api.chat(d, st["llm"], messages, st["max_cost"], est=0.06, json_mode=json_mode, what=what, max_tokens=16000)
         except RuntimeError as e:
             if "HTTP 400" not in str(e) or not json_mode:
                 raise
@@ -122,25 +145,69 @@ def ask(d, plan, messages):
                                    {"role": "user", "content": f"That was not valid JSON ({e}). Return the complete plan again as one valid JSON object."}]
 
 
+def patch(plan, body):
+    """Apply an answer to the plan: a whole plan (scenes as a list), or only what changes ({"set": {key: value}, "scenes": {"3": scene}})."""
+    if isinstance(body.get("scenes"), list):
+        plan |= {k: body[k] for k in KEYS if k in body}
+        return
+    plan |= {k: v for k, v in (body.get("set") or {}).items() if k in KEYS}
+    for i, s in (body.get("scenes") or {}).items():  # ponytail: one scene for one scene, so scene numbers (ref, cutdowns) hold; set.scenes for more
+        if str(i).isdigit() and int(i) < len(plan["scenes"]) and isinstance(s, dict):
+            plan["scenes"][int(i)] = s
+
+
 def checked(d, plan) -> tuple[bool, str]:
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        ok = engine.check(d, plan, online=False)
+        ok = engine.check(d, engine.norm(plan), online=False)
     return ok, buf.getvalue()
+
+
+def edit(d, plan, report, research_text, system) -> str:
+    """One read by an editor (settings.edit): the argument, each line where it stands, picture against line, continuity, sources. It is
+    given what the writer did not have, the checker's report, and returns only the scenes it changes. Fixes that break the check are
+    dropped. → the check report of the plan that stands"""
+    view = {k: plan[k] for k in KEYS if plan.get(k)} | {"scenes": {str(i): s for i, s in enumerate(plan["scenes"])}}
+    brief = (EDITOR + "\n\nTHE CHECKER:\n" + report + "\n\nRESEARCH:\n" + (research_text[:12000] or "none: every number is unverified")
+             + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False))
+    saved = copy.deepcopy(plan)
+    try:
+        body = ask(d, plan, [{"role": "system", "content": system}, {"role": "user", "content": brief}], "edit")
+    except (RuntimeError, SystemExit) as e:  # the writer's plan passed its check: it stands
+        print(f"  ! the editor pass failed ({str(e)[:100]}): the writer's plan stands")
+        return report
+    patch(plan, body)
+    notes = [str(x) for x in body.get("problems") or []][:20]
+    ok, new = checked(d, plan)
+    if not ok:
+        plan.clear(), plan.update(saved)
+        notes, new = ["the editor's fixes broke the check and were dropped: " + "; ".join(notes)[:600]], report
+    plan["review"] = notes
+    changed = sum(a != b for a, b in zip(saved["scenes"], plan["scenes"])) + abs(len(saved["scenes"]) - len(plan["scenes"]))
+    print(f"edit ✓ {len(notes)} notes, {changed} scenes rewritten")
+    return new
 
 
 def screenplay(plan) -> str:
     """script.md: the plan as a human reads a screenplay."""
-    chars = plan.get("characters") or {}
+    chars, lg = plan.get("characters") or {}, plan.get("logic") or {}
     out = [f"# {plan.get('title', '')}", "", plan.get("description", ""), "",
            f"*{plan['settings']['format']} · {plan['settings']['aspect']} · {plan['dice']['structure']} · look: {plan.get('style', '')}*", ""]
+    if plan.get("beats"):
+        out += ["## Argument", f"**Question**: {lg.get('question', '')}", f"**Answer**: {lg.get('answer', '')}", "",
+                *[f"{n}. " + (f"*{b['link']}* " if b.get("link") else "") + str(b.get("point", "")) for n, b in enumerate(plan["beats"])], ""]
+    if plan.get("review"):
+        out += ["## Editor's notes", *[f"- {x}" for x in plan["review"]], ""]
     if chars:
         out += ["## Cast", *[f"- **{c.get('name', k)}** ({c.get('role', '')}): {c.get('look', '')} — voice {c.get('voice', '?')}, {c.get('delivery', '')}" for k, c in chars.items()], ""]
+    if plan.get("places"):
+        out += ["## Places", *[f"- **{k}**: {p.get('look', '')}" + (f" — _{p['blocking']}_" if p.get("blocking") else "") for k, p in plan["places"].items()], ""]
     for i, s in enumerate(plan["scenes"]):
         if s.get("chapter"):
             out += [f"## {s['chapter']}", ""]
         pic = s.get("prompt") or s.get("text") or s.get("query") or s.get("value") or (s.get("chart") or {}).get("title", "")
-        out.append(f"**{i}. {s['show'].upper()}**" + (f" · camera: {s['camera']}" if s.get("camera") else "") + (f" · {s['transition']}" if s.get("transition") else ""))
+        out.append(f"**{i}. {s['show'].upper()}**" + "".join(f" · {k}: {s[k]}" for k in ("beat", "place", "shot", "camera") if s.get(k) is not None)
+                   + (f" · {s['transition']}" if s.get("transition") else ""))
         out.append(f"> {pic}" + (f" — *{s['action']}*" if s.get("action") else ""))
         if s.get("direction"):
             out.append(f"> _direction: {s['direction']}_")
@@ -158,14 +225,16 @@ def write(d, plan, idea, research_text=""):
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": brief(plan, idea, research_text)}]
     for attempt in range(2):
         body = ask(d, plan, msgs)
-        plan |= {k: body[k] for k in KEYS if k in body}
+        patch(plan, body)
         ok, report = checked(d, plan)
         if ok:
             break
-        if attempt == 0:
+        if attempt == 0:  # the fix comes back as a patch: writing the whole plan out again is most of what a repair costs
             print("  repairing the plan once:", "; ".join(l.strip("✗ ") for l in report.splitlines() if "✗" in l)[:400])
             msgs += [{"role": "assistant", "content": json.dumps(body)},
-                     {"role": "user", "content": "The pipeline's check found these problems. Return the full corrected JSON:\n" + report}]
+                     {"role": "user", "content": "The pipeline's check found these problems. " + PATCH + "\n" + report}]
+    if ok and plan["settings"].get("edit"):
+        report = edit(d, plan, report, research_text, system)
     (d / "plan.json").write_text(json.dumps(plan, indent=1, ensure_ascii=False))
     (d / "script.md").write_text(screenplay(plan))
     print(report.rstrip())

@@ -112,7 +112,7 @@ def build() -> MCPServer:
     def ezv_options() -> dict:
         return {"modes": {k: v["about"] for k, v in presets.MODES.items()}, "formats": {k: f"{v['aspect']} ~{v['length']}s: {v['about']}" for k, v in presets.FORMATS.items()},
                 "types": {n: dice.template(n).get("about", "") for n in dice.names()}, "settings": {k: v[1] for k, v in presets.SETTINGS.items()},
-                "voices": dice.VOICES, "cameras": list(engine.CAMERAS), "defaults": {k: config.load()[k] for k in ("mode", "format", "type")}}
+                "voices": dice.VOICES, "cameras": list(engine.CAMERAS), "shots": list(engine.SHOTS), "defaults": {k: config.load()[k] for k in ("mode", "format", "type")}}
 
     @app.tool(description="The director's guide: workflow, the plan.json format (scene kinds, characters, dialogue, cameras, footage rules) and writing rules. "
                           "Read it before writing or editing a plan.")

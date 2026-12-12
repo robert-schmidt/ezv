@@ -142,3 +142,44 @@ def test_fewer_clip_seconds_are_bought():
     plan = {"settings": low | {"video_model": "x", "talk_model": "y"}, "scenes": [scene]}
     assert engine.estimate(plan)["clips"] < engine.estimate(plan | {"settings": plan["settings"] | {"stretch": 1}})["clips"]
     assert engine.still_usd("flux-x") == 0.03 and engine.still_usd("flux-x", 0.009) == 0.009 and engine.still_usd("flux-x") == 0.009  # learned
+
+
+def test_shot_place_and_beats(home, capsys):
+    d, plan = writer.new("p", "podcast", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "35mm film still", "characters": {"a": {"look": "woman, red scarf"}, "b": {"look": "man, grey beard"}},
+             "places": {"studio": {"look": "small radio studio, two microphones, warm lamp"}},
+             "beats": [{"point": "Honey never spoils"}, {"point": "It is too dry for microbes", "link": "because"}],
+             "scenes": [{"show": "talk", "speaker": "a", "cast": ["a"], "place": "studio", "camera": "medium shot", "say": "Honey never spoils.", "prompt": "A at the mic", "beat": 0},
+                        {"show": "talk", "speaker": "b", "cast": ["b"], "place": "studio", "shot": "close-up", "say": "Why not?", "prompt": "B at the mic", "beat": 0},
+                        {"show": "talk", "speaker": "a", "cast": ["a"], "place": "studio", "shot": "close-up", "say": "It is too dry.", "prompt": "A leans in", "beat": 1},
+                        {"show": "card", "text": "Too dry", "say": "Too dry for anything to live.", "camera": "push-in", "beat": 1}]}
+    sc = engine.norm(plan)["scenes"]
+    assert sc[0]["shot"] == "medium" and "camera" not in sc[0] and "camera" not in sc[3]  # a framing is not a move; a card has neither
+    assert engine.ref_of(plan, sc[2]) is sc[0] and engine.ref_of(plan, sc[1]) is None  # same place, same cast: drawn after the first
+    assert engine.img_path(d, plan, sc[2]) != engine.img_path(d, plan, sc[0])
+    assert "empty-location reference" in engine.image_prompt(plan, sc[0]) and "earlier still" in engine.image_prompt(plan, sc[2])
+    assert engine.check(d, plan, online=False)
+    out = capsys.readouterr().out
+    assert "no 'blocking'" in out and "no 'beats'" not in out
+    plan["places"]["studio"]["blocking"] = "A frame-left facing right, B frame-right facing left"
+    plan["beats"].append({"point": "So it keeps for millennia", "link": "therefore"})
+    sc[3]["beat"] = 5
+    assert not engine.check(d, plan, online=False)
+    out = capsys.readouterr().out
+    assert "scene 3: needs 'beat'" in out and "beat 2 ('So it keeps" in out
+    sc[3]["beat"], sc[1]["place"] = 2, "kitchen"
+    assert not engine.check(d, plan, online=False) and "place 'kitchen' is not in plan.places" in capsys.readouterr().out
+    sc[1]["place"] = "studio"
+    assert engine.check(d, plan, online=False) and "no 'blocking'" not in capsys.readouterr().out
+
+
+def test_frame_and_text_lints(home, capsys):
+    d, plan = writer.new("l", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "cutaway, labelled parts", "scenes": [
+        {"show": "video", "say": "One.", "prompt": "a gill", "action": "blood flows in, then turns blue", "shot": "close-up"},
+        {"show": "image", "say": "Two.", "prompt": "a gill", "shot": "close-up"}, {"show": "image", "say": "Three.", "prompt": "a gill", "shot": "close-up"},
+        {"show": "stat", "say": "Four.", "value": "4", "label": "four", "source": "me"}]}
+    assert engine.check(d, plan, online=False)
+    out = capsys.readouterr().out
+    for want in ("two actions in one clip ('then')", "style asks for words", "scenes 0-2: three in a row", "a number with no research", "no 'beats'"):
+        assert want in out, want

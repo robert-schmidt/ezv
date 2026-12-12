@@ -62,8 +62,10 @@ def options(what):
         for k, v in dice.VOICES.items():
             print(f"  {k:9} {v}")
     if what == "cameras":
-        for k, v in engine.CAMERAS.items():
-            print(f"  {k:18} {v}")
+        for name, pool in (("camera (the move)", engine.CAMERAS), ("shot (the framing)", engine.SHOTS)):
+            print(name)
+            for k, v in pool.items():
+                print(f"  {k:18} {v}")
 
 
 MCP_SNIPPETS = {
@@ -88,7 +90,7 @@ def main(argv=None):
     sub.add_parser("setup", help="install the renderer (Remotion, one time)")
     sub.add_parser("doctor", help="check tools, key, credit and renderer")
     x = sub.add_parser("options", help="modes, formats, types, settings, voices, cameras")
-    x.add_argument("what", nargs="?", choices=["modes", "formats", "types", "settings", "voices", "cameras"])
+    x.add_argument("what", nargs="?", choices=["modes", "formats", "types", "settings", "voices", "cameras"])  # cameras: moves and framings
     sub.add_parser("guide", help="the director's guide: workflow and plan format")
     x = sub.add_parser("roll", help="roll the dice for a type/format/mode (no cost)")
     shape_args(x)

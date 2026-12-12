@@ -35,13 +35,18 @@ SHOWS = {"image": [], "video": ["action"], "t2v": ["prompt"], "talk": ["say"], "
          "stat": ["value", "label"], "chart": ["chart"]}
 MOVING = ("video", "t2v", "talk", "footage")
 DRAWN = ("image", "video", "talk")  # scenes that need a still (generated from 'prompt', or a 'file' / 'photo')
-CAMERAS = {  # name: words for an AI clip's prompt (stills get the same move locally, in Remotion)
+CAMERAS = {  # the move. name: words for an AI clip's prompt (stills get the same move locally, in Remotion)
     "push-in": "slow push in", "pull-out": "slow pull back", "pan-left": "slow pan left", "pan-right": "slow pan right", "tilt-up": "slow tilt up",
     "tilt-down": "slow tilt down", "drift": "gentle floating camera drift", "orbit": "slow orbit around the subject", "dolly-in": "smooth dolly in",
     "tracking": "tracking shot following the subject", "crane-up": "crane shot rising up", "handheld": "handheld camera, subtle shake",
-    "static": "locked-off static camera", "close-up": "close-up, shallow depth of field", "wide": "wide establishing shot",
-    "crash-zoom": "fast crash zoom in", "over-the-shoulder": "over-the-shoulder shot", "medium two-shot": "medium two-shot",
-    "medium shot": "medium shot", "aerial": "aerial drone shot"}
+    "static": "locked-off static camera", "crash-zoom": "fast crash zoom in"}
+SHOTS = {  # the framing. name: words for the image or clip prompt
+    "wide": "wide establishing shot", "medium": "medium shot", "close-up": "close-up, shallow depth of field", "extreme close-up": "extreme close-up, macro detail",
+    "two-shot": "medium two-shot", "over-the-shoulder": "over-the-shoulder shot", "aerial": "aerial drone shot", "top-down": "top-down overhead shot"}
+OLD_SHOTS = {"medium shot": "medium", "medium two-shot": "two-shot"}  # 'camera' held framings too, before 'shot'
+GRAPHIC = ("card", "title", "stat", "chart")
+TEXTY = re.compile(r"\blabell?(ed|ing|s)?\b|\bcaption(ed|s)?\b|\bannotat\w*|\b(text|sign|words?|banner|headline) (reading|that says|saying)\b", re.I)
+TWO_ACTIONS = re.compile(r"\b(then|while|after which)\b", re.I)
 POLISH_V = 1
 PAUSE = {".": 0.50, "!": 0.50, "?": 0.50, ":": 0.40, ";": 0.40, ",": 0.20}
 TONE = ("highpass=f=70,equalizer=f=250:t=q:w=1:g=-1.5,equalizer=f=3200:t=q:w=0.9:g=2,deesser=i=0.4:m=0.5:f=0.5:s=o,"
@@ -182,6 +187,48 @@ def style(plan) -> str:
     return plan.get("style", "")
 
 
+def places(plan) -> dict:
+    return plan.get("places") or {}
+
+
+def place_of(plan, s) -> dict:  # {} for a scene without a place
+    p = places(plan).get(s.get("place"))
+    return p if isinstance(p, dict) else {}
+
+
+def place_path(d, plan, pid):  # the place, empty: drawn once and passed with every scene set there
+    return d / "img" / f"place_{pid}_{h(places(plan)[pid].get('look', ''), style(plan), S(plan)['aspect'])}.jpg"
+
+
+def ref_of(plan, s):
+    """The earlier scene whose still this one is drawn after, so the subject stays the same: the plan's own 'ref' (a scene number), else the
+    first drawn scene in the same place with the same cast."""
+    sc = plan["scenes"]
+    me = next((i for i, x in enumerate(sc) if x is s), len(sc))
+    if isinstance(s.get("ref"), int):
+        return sc[s["ref"]] if 0 <= s["ref"] < me else None
+    if s.get("place") and s.get("show") in DRAWN and not s.get("file"):
+        return next((x for x in sc[:me] if x.get("show") in DRAWN and x.get("prompt") and not x.get("file") and x.get("place") == s["place"]
+                     and cast_of(x) == cast_of(s)), None)
+    return None
+
+
+def norm(plan) -> dict:
+    """Mechanical fixes, so no LLM round is spent on them: a framing written in 'camera' moves to 'shot'; graphics have neither."""
+    for s in plan.get("scenes") or []:
+        if not isinstance(s, dict):
+            continue
+        for k in ("camera", "shot"):
+            if isinstance(s.get(k), str):
+                s[k] = OLD_SHOTS.get(s[k], s[k])
+        if s.get("camera") in SHOTS:
+            s.setdefault("shot", s.pop("camera"))
+            s.pop("camera", None)
+        if s.get("show") in GRAPHIC:
+            s.pop("camera", None), s.pop("shot", None)
+    return plan
+
+
 def char_path(d, plan, cid):
     c = characters(plan)[cid]
     if c.get("ref"):
@@ -193,15 +240,18 @@ def img_path(d, plan, s):
     if s.get("file"):
         return d / s["file"]
     refs = [char_path(d, plan, c).name for c in cast_of(s) if c in characters(plan)]
-    ref = (img_path(d, plan, plan["scenes"][s["ref"]]).name,) if isinstance(s.get("ref"), int) else ()
-    return d / "img" / f"{h(s.get('prompt', ''), style(plan), S(plan)['aspect'], S(plan)['image_model'], *refs, *ref)}.jpg"
+    r = ref_of(plan, s)  # new fields join the key only where a plan uses them, so older videos keep their stills
+    more = ([s["shot"]] if s.get("shot") else []) + ([place_path(d, plan, s["place"]).name, place_of(plan, s).get("blocking", "")] if place_of(plan, s) else []) \
+        + ([img_path(d, plan, r).name] if r else [])
+    return d / "img" / f"{h(s.get('prompt', ''), style(plan), S(plan)['aspect'], S(plan)['image_model'], *refs, *more)}.jpg"
 
 
 def clip_path(d, plan, s):
     vm, vr = S(plan)["video_model"], S(plan)["video_res"]
     cam = s.get("camera", "")
     if s["show"] == "t2v":
-        return d / "clips" / f"t2v_{h(s['prompt'], s.get('action', ''), cam, style(plan), vm, vr, S(plan)['aspect'])}.mp4"
+        more = ([s["shot"]] if s.get("shot") else []) + ([place_of(plan, s).get("look", "")] if place_of(plan, s) else [])
+        return d / "clips" / f"t2v_{h(s['prompt'], s.get('action', ''), cam, style(plan), vm, vr, S(plan)['aspect'], *more)}.mp4"
     if s["show"] == "talk":
         return d / "clips" / f"talk_{h(img_path(d, plan, s).name, s['say'], S(plan)['talk_model'], *voice_of(plan, s))}.mp4"
     return d / "clips" / f"{h(img_path(d, plan, s).name, s.get('action', ''), cam, vm, vr)}.mp4"
@@ -355,7 +405,7 @@ def estimate(plan) -> dict:
     clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v"))
     talk = sum(max(2, est_secs(plan, s)) * talk_s for s in sc if is_lipsync(plan, s))
     chars = sum(len(s.get("say", "")) for s in sc) + sum(len(c.get("say", "")) for c in plan.get("shorts", []))
-    out = {"images": (pic + len(characters(plan))) * img_usd, "clips": clips, "lipsync": talk,
+    out = {"images": (pic + len(characters(plan)) + len(places(plan))) * img_usd, "clips": clips, "lipsync": talk,
            "voice": chars * api.tts_usd_char(st["tts_model"]) + 0.01 * len(takes(plan)),
            "sfx": 0.02 * sum(1 for s in sc if s.get("sfx")) if st.get("sfx") else 0, "thumbs": 0.1 * min(st.get("thumbs", 0), len(plan.get("thumbnails", [])))}
     out["total"] = round(sum(out.values()), 2)
@@ -365,7 +415,8 @@ def estimate(plan) -> dict:
 def check(d, plan, online=True) -> bool:
     """Validate the plan; print the mix, length, cost estimate and lint warnings. Errors make it fail."""
     errs, warns, st, sc = [], [], S(plan), plan["scenes"]
-    cfg = config.load()
+    cfg, pl, beats = config.load(), places(plan), plan.get("beats") or []
+    unsourced = not st.get("research") and not (d / "research.md").exists()
     if not sc:
         errs.append("plan has no scenes")
     for i, s in enumerate(sc):
@@ -397,8 +448,18 @@ def check(d, plan, online=True) -> bool:
             E("talk needs 'speaker' = a character id (who is on screen talking)")
         if s.get("camera") and s["camera"] not in CAMERAS:
             warns.append(f"scene {i}: camera '{s['camera']}' unknown (one of {', '.join(CAMERAS)}): used as written in the clip prompt")
-        if isinstance(s.get("ref"), int) and not (0 <= s["ref"] < len(sc) and sc[s["ref"]].get("prompt")):
-            E("'ref' must be the index of a scene with a generated still")
+        if s.get("shot") and s["shot"] not in SHOTS:
+            warns.append(f"scene {i}: shot '{s['shot']}' unknown (one of {', '.join(SHOTS)}): used as written in the prompt")
+        if isinstance(s.get("ref"), int) and not (0 <= s["ref"] < i and sc[s["ref"]].get("prompt")):
+            E("'ref' must be the number of an earlier scene with a generated still")
+        if s.get("place") and s["place"] not in pl:
+            E(f"place '{s['place']}' is not in plan.places")
+        if show in ("video", "t2v") and (m := TWO_ACTIONS.search(s.get("action", ""))):
+            warns.append(f"scene {i}: two actions in one clip ('{m[0]}'): a video model does one well, so split the scene or drop one")
+        if show in DRAWN + ("t2v",) and (m := TEXTY.search(s.get("prompt", ""))):
+            warns.append(f"scene {i}: the prompt asks for words in the picture ('{m[0]}'): image models garble them, put them on a card, 'kicker' or 'lower'")
+        if show in ("stat", "chart") and unsourced:
+            warns.append(f"scene {i}: a number with no research behind it (research is off): check it yourself or drop the scene")
         if show == "chart":
             c = s["chart"]
             if len(c.get("labels", [])) != len(c.get("values", [])) or not c.get("values"):
@@ -416,6 +477,21 @@ def check(d, plan, online=True) -> bool:
     for k in ("title", "style"):
         if not plan.get(k):
             errs.append(f"plan missing '{k}'")
+    errs += [f"place '{pid}' needs a 'look' (the set: what is there, and the light)" for pid, p in pl.items() if not (isinstance(p, dict) and p.get("look"))]
+    if beats and not all(isinstance(b, dict) and b.get("point") for b in beats):
+        errs.append("beats: each is {\"point\": one sentence, \"link\": because | but | therefore | then}")
+    elif beats:  # the outline holds only if the scenes are made to follow it
+        ok = lambda b: isinstance(b, int) and not isinstance(b, bool) and 0 <= b < len(beats)
+        if bad := [str(i) for i, s in enumerate(sc) if not ok(s.get("beat"))]:
+            errs.append(f"scene {', '.join(bad)}: needs 'beat' (0-{len(beats) - 1}): the beat it shows")
+        errs += [f"beat {n} ('{str(b['point'])[:40]}') has no scene: show it or cut the beat" for n, b in enumerate(beats) if n not in {s.get("beat") for s in sc}]
+        loose = [str(n) for n, b in enumerate(beats) if n and b.get("link") not in ("because", "but", "therefore")]
+        if len(loose) > len(beats) / 2 and plan.get("type") not in ("tutorial", "listicle"):
+            warns.append(f"beats {', '.join(loose)} only follow the one before ('then'): link them with because / but / therefore, or cut them")
+        if not (isinstance(plan.get("logic"), dict) and plan["logic"].get("answer")):
+            warns.append("no logic.answer: the one sentence the video leaves the viewer with")
+    elif sc:
+        warns.append("no 'beats': outline the argument before the scenes (ezv guide), so each scene follows from the one before")
     for n, c in enumerate(plan.get("cutdowns") or [], 1):
         if not (isinstance(c, dict) and c.get("scenes") and all(isinstance(i, int) and 0 <= i < len(sc) for i in c["scenes"])):
             errs.append(f"cutdown {n}: 'scenes' must list scene numbers 0-{len(sc) - 1}")
@@ -441,7 +517,7 @@ def check(d, plan, online=True) -> bool:
         hits = [i for i, s in enumerate(sc) if re.search(rf"\b{pat}", s.get("say", ""), re.I)]
         if hits or re.search(rf"\b{pat}", meta, re.I):
             warns.append(f"cliché '{pat}'" + (f" in scene {', '.join(map(str, hits))}" if hits else " in the title/description"))
-    warns += speech_lint(plan)
+    warns += speech_lint(plan) + (frame_lint(plan) if not errs else [])
     est = estimate(plan)
     print(f"{plan.get('title', '?')}  [{st['format']} {st['aspect']} {st['res']}p · {st['mode']}]")
     print(f"  {len(sc)} scenes · ~{secs:.0f} s · moving {moving:.0%} (aim {st['moving']:.0%}) · avg {avg:.1f} s/scene · "
@@ -466,6 +542,27 @@ def check(d, plan, online=True) -> bool:
     for e in errs:
         print("  ✗", e)
     return not errs
+
+
+def frame_lint(plan) -> list:
+    """Continuity of the frames (warnings): a style that asks for words, a place with people and no seating plan, a place opened on a
+    close-up, three scenes in a row framed the same."""
+    out, sc = [], plan["scenes"]
+    if m := TEXTY.search(style(plan)):
+        out.append(f"the style asks for words in the picture ('{m[0]}'): every still is told 'no text', so the model garbles them")
+    for pid, p in places(plan).items():
+        mine = [(i, s) for i, s in enumerate(sc) if s.get("place") == pid]
+        people = {c for _, s in mine for c in cast_of(s) + ([s["speaker"]] if s.get("show") == "talk" and s.get("speaker") else [])}
+        if len(people) > 1 and not p.get("blocking"):
+            out.append(f"place '{pid}' holds {len(people)} people and has no 'blocking' (who is frame-left, who frame-right, facing where): "
+                       "they will swap sides between shots")
+        if len(mine) > 1 and mine[0][1].get("shot") in ("close-up", "extreme close-up"):
+            out.append(f"scene {mine[0][0]}: place '{pid}' opens on a {mine[0][1]['shot']}: show it wide first, so the viewer knows where the close-ups are")
+    key = lambda s: (s["shot"], s.get("place"), tuple(cast_of(s))) if s.get("shot") and s.get("show") in PIC else None
+    for i in range(2, len(sc)):
+        if key(sc[i]) and key(sc[i]) == key(sc[i - 1]) == key(sc[i - 2]) and not (i > 2 and key(sc[i - 3]) == key(sc[i])):
+            out.append(f"scenes {i - 2}-{i}: three in a row in the same {sc[i]['shot']} of the same subject: change the framing or cut away")
+    return out
 
 
 def speech_lint(plan) -> list:
@@ -627,6 +724,10 @@ def near_aspect(aspect):
     return min(IMAGE_ASPECTS, key=lambda x: abs(int(x.split(":")[0]) / int(x.split(":")[1]) - a / b))
 
 
+def ref_image(f) -> dict:
+    return {"type": "image_url", "image_url": {"url": api.data_url(f, "image/png" if Path(f).suffix == ".png" else "image/jpeg")}}
+
+
 def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
     """One still → f (cached; the raw download is kept until converted, so a failed conversion never bills twice)."""
     if f.exists():
@@ -637,7 +738,7 @@ def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
     if not raw.exists():
         body = {"model": model, "prompt": prompt, "resolution": st.get("image_res", "2K"), "aspect_ratio": aspect}
         if refs:
-            body["input_references"] = [{"type": "image_url", "image_url": {"url": api.data_url(r, "image/png")}} for r in refs]
+            body["input_references"] = [ref_image(r) for r in refs]
         api.guard(d, st["max_cost"], still_usd(model), f"image {f.name}")
         try:
             try:
@@ -666,8 +767,11 @@ def image_prompt(plan, s):
     same = ("The same " + ("people" if len(who) > 1 else "person") + " as in the reference image" + ("s" if len(who) > 1 else "")
             + ": identical face, hair, clothing and build (" + "; ".join(f"{c.get('name', '')}: {c.get('look', '')}" for c in who) + "). ") if who else ""
     frame_words = {"9:16": "Vertical 9:16 frame.", "4:5": "Vertical 4:5 frame.", "1:1": "Square frame."}.get(S(plan)["aspect"], "Cinematic wide frame.")
-    cam = f" {CAMERAS.get(s['camera'], s['camera'])}." if s.get("camera") in ("close-up", "wide", "over-the-shoulder", "medium shot", "medium two-shot", "aerial") else ""
-    return f"{same}{s['prompt']}.{cam} {style(plan)}. {frame_words}{NO_TEXT}"
+    shot = f" {SHOTS.get(s['shot'], s['shot'])}." if s.get("shot") else ""
+    p = place_of(plan, s)
+    where = (f" The place is the one in the empty-location reference image ({p.get('look', '')})." + (f" {p['blocking'].rstrip('.')}." if p.get("blocking") else "")) if p else ""
+    after = " Everything else as in the earlier still of this scene (reference image): the same subject, clothes, positions and light." if ref_of(plan, s) else ""
+    return f"{same}{s['prompt']}.{shot}{where}{after} {style(plan)}. {frame_words}{NO_TEXT}"
 
 
 def images(d, plan):
@@ -680,12 +784,18 @@ def images(d, plan):
     todo_c = [c for c in chars if not chars[c].get("ref")]
     pmap(lambda c: gen(d, plan, f"Character reference portrait: {chars[c]['look']}. Head and shoulders, facing the camera, neutral expression, even soft light, "
                                 f"plain mid-grey background. {style(plan)}.{NO_TEXT}", char_path(d, plan, c), aspect="1:1", vf="scale=1024:1024"), todo_c)
+    pl = places(plan)
+    sets = [p for p in pl if any(s.get("place") == p and s.get("show") in DRAWN + ("t2v",) for s in plan["scenes"])]
+    pmap(lambda p: gen(d, plan, f"The location, empty, nobody in it: {pl[p]['look']}. Wide view, the whole place visible. {style(plan)}.{NO_TEXT}", place_path(d, plan, p)), sets)
     stills = list({img_path(d, plan, s): s for s in plan["scenes"] if s.get("show") in DRAWN and not s.get("file")}.values())
-    one = lambda s: gen(d, plan, image_prompt(plan, s), img_path(d, plan, s),
-                        refs=[char_path(d, plan, c) for c in cast_of(s) if c in chars] + ([img_path(d, plan, plan["scenes"][s["ref"]])] if isinstance(s.get("ref"), int) else []))
-    pmap(one, [s for s in stills if not isinstance(s.get("ref"), int)])
-    pmap(one, [s for s in stills if isinstance(s.get("ref"), int)])  # drawn after the still they follow, so the subject stays the same
-    f = [img_path(d, plan, s) for s in plan["scenes"] if s.get("show") in DRAWN] + [char_path(d, plan, c) for c in chars]
+    refs = lambda s, r: [char_path(d, plan, c) for c in cast_of(s) if c in chars] + ([place_path(d, plan, s["place"])] if place_of(plan, s) else []) + ([img_path(d, plan, r)] if r else [])
+    one = lambda s: gen(d, plan, image_prompt(plan, s), img_path(d, plan, s), refs=refs(s, ref_of(plan, s)))
+    todo = stills
+    while todo:  # a still is drawn after the one it follows, so the subject stays the same
+        ready = [s for s in todo if not (r := ref_of(plan, s)) or img_path(d, plan, r).exists()] or todo
+        pmap(one, ready)
+        todo = [s for s in todo if not any(s is x for x in ready)]
+    f = [img_path(d, plan, s) for s in plan["scenes"] if s.get("show") in DRAWN] + [char_path(d, plan, c) for c in chars] + [place_path(d, plan, p) for p in sets]
     if f:  # QA strip of every still in scene order, before any clip money is spent
         (d / "out").mkdir(exist_ok=True)
         f = list(dict.fromkeys(f))[:24]
@@ -693,7 +803,7 @@ def images(d, plan):
         ff(*sum((["-i", x] for x in f), []), "-filter_complex",
            "".join(f"[{i}]scale=-2:{th},setsar=1[v{i}];" for i in range(len(f))) + "".join(f"[v{i}]" for i in range(len(f))) + f"hstack={len(f)}"
            if len(f) > 1 else f"[0]scale=-2:{th}", d / "out" / "stills.jpg")
-    print(f"images ✓ {len(stills)} stills, {len(chars)} characters → out/stills.jpg")
+    print(f"images ✓ {len(stills)} stills, {len(chars)} characters, {len(sets)} places → out/stills.jpg")
 
 
 def scene_secs(d, plan, s):
@@ -766,8 +876,10 @@ def clips(d, plan):
         durs = [x for x in (caps.get("supported_durations") or [5]) if x > 0]
         dur = min([x for x in durs if x >= need / stretch(plan, s)] or [max(durs)])  # clips bill whole seconds: one a little short is slowed to fit
         res = st["video_res"] if st["video_res"] in (caps.get("supported_resolutions") or [st["video_res"]]) else (caps.get("supported_resolutions") or ["720p"])[0]
-        cam = CAMERAS.get(s.get("camera", ""), s.get("camera", ""))
-        prompt = ". ".join(x for x in ((s["prompt"] if s["show"] == "t2v" else ""), s.get("action", ""), cam and f"Camera: {cam}", style(plan)) if x)
+        cam, t2v, p = CAMERAS.get(s.get("camera", ""), s.get("camera", "")), s["show"] == "t2v", place_of(plan, s)
+        # a still already holds the framing and the place: its clip is told only what moves (the video models' own guides)
+        prompt = ". ".join(x for x in (t2v and s["prompt"], s.get("action", ""), t2v and SHOTS.get(s.get("shot"), s.get("shot")), cam and f"Camera: {cam}",
+                                        t2v and p.get("look") and f"Place: {p['look']}", style(plan)) if x)
         body = {"model": st["video_model"], "resolution": res, "aspect_ratio": aspect, "duration": dur, "prompt": prompt}
         if caps.get("generate_audio") is not None:
             body["generate_audio"] = bool(s.get("sound"))
@@ -776,9 +888,14 @@ def clips(d, plan):
             img = subprocess.run(["ffmpeg", "-v", "error", "-i", str(img_path(d, plan, s)), "-vf", f"scale={min(W, 1920)}:-2", "-q:v", "3", "-f", "mjpeg", "-"],
                                  capture_output=True, check=True).stdout
             body["frame_images"] = [{"type": "image_url", "frame_type": "first_frame", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(img).decode()}}]
-        elif cast_of(s):  # text-to-video with a recurring character: the reference keeps the face
-            body["input_references"] = [{"type": "image_url", "image_url": {"url": api.data_url(char_path(d, plan, c), "image/png")}} for c in cast_of(s) if c in characters(plan)]
-        api.video_job(d, body, f, dur * usd_s, st["max_cost"])
+        elif refs := [char_path(d, plan, c) for c in cast_of(s) if c in characters(plan)] + ([place_path(d, plan, s["place"])] if p else []):
+            body["input_references"] = [ref_image(r) for r in refs]  # text-to-video: the references keep a recurring face and place
+        try:
+            api.video_job(d, body, f, dur * usd_s, st["max_cost"])
+        except RuntimeError as e:  # a model that takes no reference images: the words alone
+            if "HTTP 400" not in str(e) or "input_references" not in body:
+                raise
+            api.video_job(d, {k: v for k, v in body.items() if k != "input_references"}, f, dur * usd_s, st["max_cost"])
     pmap(one, todo, workers=2)  # OpenRouter reserves credit per in-flight video job
     (d / "out").mkdir(exist_ok=True)
     for i, s in enumerate(plan["scenes"]):  # QA: 4 frames across each clip
@@ -1013,7 +1130,7 @@ def timeline(d, plan, only=None, aspect=None):
         nxt = plan["scenes"][idx[n + 1]] if n + 1 < len(idx) else {}
         end_of_take = not nxt or nxt.get("chapter") or (voiced(plan, nxt) and voiced(plan, s) and voice_of(plan, nxt) != voice_of(plan, s)) or not voiced(plan, s)
         slot = dur + (CHAPTER_GAP if nxt.get("chapter") else GAP if end_of_take else 0)
-        sc = {k: v for k, v in s.items() if k not in ("prompt", "action", "src", "query", "photo", "direction", "say", "cast", "sfx")}
+        sc = {k: v for k, v in s.items() if k not in ("prompt", "action", "src", "query", "photo", "direction", "say", "cast", "sfx", "shot", "place", "beat", "ref")}
         sc |= {"audio": rel(ap) if has_audio else None, "from": round(t * F), "frames": round(slot * F)}
         if s.get("speaker") in chars and s["show"] == "talk" and not s.get("lower"):
             first = next(j for j, x in enumerate(plan["scenes"]) if x.get("speaker") == s["speaker"] and x["show"] == "talk")
@@ -1187,7 +1304,7 @@ def load(d) -> dict:
     plan = json.loads(f.read_text())
     plan.setdefault("settings", {})
     plan["settings"] = presets.resolve(plan["settings"].get("mode"), plan["settings"].get("format"), plan["settings"])
-    return plan
+    return norm(plan)
 
 
 def run(d, plan, stages=None):

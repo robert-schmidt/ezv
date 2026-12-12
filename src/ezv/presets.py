@@ -21,14 +21,14 @@ FORMATS = {
 
 MODES = {
     "low": {"res": 720, "max_cost": 1.0, "moving": 0.25, "image_model": "black-forest-labs/flux-3-image-klein",
-            "image_res": "1K", "llm": "deepseek/deepseek-v4.1-flash", "research": False, "talk": "still", "sfx": False, "polish": 0, "thumbs": 1,
+            "image_res": "1K", "llm": "deepseek/deepseek-v4.1-flash", "research": False, "edit": False, "talk": "still", "sfx": False, "polish": 0, "thumbs": 1,
             "video_res": "480p", "tts_model": "elevenlabs/eleven-flash-v2.5", "stretch": 1.25,
             "about": "drafts and volume: 720p, mostly animated stills, 480p clips bought short and slowed, cheapest models, about $0.15-1 a short"},
     "medium": {"res": 1080, "max_cost": 4.0, "moving": 0.5, "video_res": "720p", "image_model": "openai/gpt-5.4-image-2",
-               "image_res": "2K", "llm": "anthropic/claude-sonnet-5.5", "research": True, "talk": "lipsync", "sfx": True, "polish": 0, "thumbs": 2,
+               "image_res": "2K", "llm": "anthropic/claude-sonnet-5.5", "research": True, "edit": True, "talk": "lipsync", "sfx": True, "polish": 0, "thumbs": 2,
                "about": "the default: 1080p, half the scenes move, web research, lip-synced characters, about $1-4 a short"},
     "high": {"res": 1440, "max_cost": 15.0, "moving": 0.8, "video_res": "1080p", "image_model": "openai/gpt-5.4-image-2",
-             "image_res": "2K", "llm": "anthropic/claude-opus-5.5", "research": True, "talk": "lipsync", "sfx": True, "polish": 1, "thumbs": 3,
+             "image_res": "2K", "llm": "anthropic/claude-opus-5.5", "research": True, "edit": True, "talk": "lipsync", "sfx": True, "polish": 1, "thumbs": 3,
              "about": "hero pieces: 1440p, most scenes are AI clips, best models, voice polish, up to $15"},
 }
 # first model in the list that OpenRouter lists (and you don't deny) wins; pin one with --video-model
@@ -58,6 +58,8 @@ SETTINGS = {  # key: (type, help). Every one can be set with --set key=value (or
     "voice": (str, "narrator voice name (ezv options voices)"),
     "llm": (str, "OpenRouter model that researches and writes the script"),
     "research": (bool, "search the web for facts and sources before writing"),
+    "edit": (bool, "an editor reads the script before anything is made: the argument, continuity, picture against line (one more LLM call)"),
+    "gate": (bool, "look at each still before it is paid to move (one vision call on the writer model); a bad one is drawn again once"),
     "captions": (str, "burned-in captions: karaoke, plain, punch, typewriter, none"),
     "chapters": (bool, "YouTube chapters (long videos)"),
     "thumbs": (int, "how many thumbnails to make (YouTube)"),
@@ -109,7 +111,7 @@ def resolve(mode=None, fmt=None, overrides=None, cfg=None) -> dict:
     f, m = FORMATS[fmt], MODES[mode]
     s = {"mode": mode, "format": fmt, "aspect": f["aspect"], "length": f["length"], "captions": f["captions"], "chapters": f["chapters"],
          "fps": 30, "tts_model": "elevenlabs/eleven-v3", "voice": None, "music": "auto", "fx": True, "footage": "auto", "language": cfg["language"],
-         "stretch": 1.1}
+         "stretch": 1.1, "gate": True}
     s |= {k: v for k, v in m.items() if k != "about"}
     s["thumbs"] = m["thumbs"] if f["thumbs"] else 0
     s |= {k: v for k, v in (cfg.get("settings") or {}).items() if k in SETTINGS}
