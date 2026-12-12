@@ -92,8 +92,8 @@ Every scene has `say` (what is heard over it) or `secs` (a silent beat), and its
 identical), `place` (a place id: where it is set), `shot`, `camera`, `chapter` (starts a chapter: YouTube chapters, and a new voice
 take), `transition` (cut, fade, slide, zoom, blur, flash, wipe, whip), `fx` (zoom-punch, shake, freeze, flash, vhs: at `fxAt` 0-1
 of the scene), `credit` (a label chip, e.g. "AI reconstruction"), `lower` (`{"name", "role"}` lower-third), `sfx` (a sound-effect
-prompt), `ref` (the number of an earlier scene whose still to draw this one after; scenes that share a `place` and `cast` get
-this by themselves), `sound` (true: keep the AI clip's own generated audio under the voice), `direction` (free notes for humans;
+prompt), `ref` (the number of an earlier scene whose still to draw this one after: for a recurring subject that is not a character,
+an animal, a machine, an organ), `sound` (true: keep the AI clip's own generated audio under the voice), `direction` (free notes for humans;
 ignored by the pipeline), `secs` (hold the picture at least this long).
 
 ### Shots and cameras (pictures only: cards, stats and charts take neither)
@@ -121,10 +121,11 @@ across prompts. Never base a character on a real, identifiable person.
 ### Places (continuity)
 Define every location that appears more than once (a studio, a kitchen, the inside of a gill) in `places` with a `look`: what is
 there, what it is made of, the light, written once. Give its scenes `place`. ezv draws the place empty, once, and passes that
-picture with every scene set there; a later scene of the same people in the same place is drawn after the first one, so walls,
-furniture, light and clothes hold. A scene's `prompt` then says only who does what there, never the room again. When two or
-more people share a place, give it `blocking`: who is frame-left and who frame-right, facing where. It goes into every prompt of
-that place, so nobody swaps sides between shots.
+picture with every scene set there, so walls, furniture and light hold. A scene's `prompt` then says only who does what there,
+never the room again, and names only who and what is in THIS picture. When two or more people share a place, give it `blocking`:
+who is frame-left and who frame-right, facing where. It goes into every picture with two or more of them in it, so nobody swaps
+sides between shots. A recurring animal or object that matters (the cat, the machine) is a character too: give it a `look`, and
+list it in `cast`.
 
 ### Footage and photos (real material)
 - `{"show": "footage", "query": "…"}`: ezv searches Wikimedia Commons, the Internet Archive and Creative Commons YouTube, takes a

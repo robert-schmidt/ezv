@@ -201,16 +201,17 @@ def place_path(d, plan, pid):  # the place, empty: drawn once and passed with ev
 
 
 def ref_of(plan, s):
-    """The earlier scene whose still this one is drawn after, so the subject stays the same: the plan's own 'ref' (a scene number), else the
-    first drawn scene in the same place with the same cast."""
+    """The earlier scene whose still this one is drawn after (the plan's 'ref', a scene number): for a recurring subject that is not a
+    character. ponytail: not derived for scenes sharing a place and cast; the place picture and the portraits already hold those, and
+    a third reference made near-copies of the first still (tested 2026-12-12)."""
     sc = plan["scenes"]
     me = next((i for i, x in enumerate(sc) if x is s), len(sc))
-    if isinstance(s.get("ref"), int):
-        return sc[s["ref"]] if 0 <= s["ref"] < me else None
-    if s.get("place") and s.get("show") in DRAWN and not s.get("file"):
-        return next((x for x in sc[:me] if x.get("show") in DRAWN and x.get("prompt") and not x.get("file") and x.get("place") == s["place"]
-                     and cast_of(x) == cast_of(s)), None)
-    return None
+    return sc[s["ref"]] if isinstance(s.get("ref"), int) and 0 <= s["ref"] < me else None
+
+
+def blocking(plan, s) -> str:
+    """Who stands where in the scene's place: said only when two or more of the cast are in the picture, or the absent ones get drawn."""
+    return place_of(plan, s).get("blocking", "") if len([c for c in cast_of(s) if c in characters(plan)]) > 1 else ""
 
 
 def norm(plan) -> dict:
@@ -243,7 +244,7 @@ def img_path(d, plan, s):
     r = ref_of(plan, s)
     key = lambda *more: d / "img" / f"{h(s.get('prompt', ''), style(plan), S(plan)['aspect'], S(plan)['image_model'], *refs, *more)}.jpg"
     tail = [img_path(d, plan, r).name] if r else []
-    f = key(*([s["shot"]] if s.get("shot") else []), *([place_path(d, plan, s["place"]).name, place_of(plan, s).get("blocking", "")] if place_of(plan, s) else []), *tail)
+    f = key(*([s["shot"]] if s.get("shot") else []), *([place_path(d, plan, s["place"]).name, blocking(plan, s)] if place_of(plan, s) else []), *tail)
     old = key(*tail)  # a still from before the framing was part of the key stays in use (and so does the clip paid for from it)
     return old if old.exists() and not f.exists() else f
 
@@ -794,15 +795,20 @@ def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
 
 
 def image_prompt(plan, s):
+    """The framing first (the first words weigh most), then the picture, then what each reference image is for: who and where,
+    never how to frame it. A model handed a wide picture of the place otherwise draws that wide picture again."""
     who = [characters(plan)[c] for c in cast_of(s) if c in characters(plan)]
-    same = ("The same " + ("people" if len(who) > 1 else "person") + " as in the reference image" + ("s" if len(who) > 1 else "")
-            + ": identical face, hair, clothing and build (" + "; ".join(f"{c.get('name', '')}: {c.get('look', '')}" for c in who) + "). ") if who else ""
+    p, shot = place_of(plan, s), SHOTS.get(s.get("shot"), s.get("shot") or "")
     frame_words = {"9:16": "Vertical 9:16 frame.", "4:5": "Vertical 4:5 frame.", "1:1": "Square frame."}.get(S(plan)["aspect"], "Cinematic wide frame.")
-    shot = f" {SHOTS.get(s['shot'], s['shot'])}." if s.get("shot") else ""
-    p = place_of(plan, s)
-    where = (f" The place is the one in the empty-location reference image ({p.get('look', '')})." + (f" {p['blocking'].rstrip('.')}." if p.get("blocking") else "")) if p else ""
-    after = " Everything else as in the earlier still of this scene (reference image): the same subject, clothes, positions and light." if ref_of(plan, s) else ""
-    return f"{same}{s['prompt']}.{shot}{where}{after} {style(plan)}. {frame_words}{NO_TEXT}"
+    use = [("The same " + ("people" if len(who) > 1 else "person") + " as in the reference portrait" + ("s" if len(who) > 1 else "")
+            + ": identical face, hair, clothing and build (" + "; ".join(f"{c.get('name', '')}: {c.get('look', '')}" for c in who) + ")") if who else "",
+           f"Set in the location of the empty-location reference image ({p.get('look', '')}): the same objects, materials and light" if p else "",
+           blocking(plan, s),
+           "The same subject as in the earlier still (reference image), looking identical, at a new moment" if ref_of(plan, s) else ""]
+    use = [x.rstrip(".") + "." for x in use if x]
+    if p or ref_of(plan, s):
+        use.append("The reference images show who and where, not the framing: compose this picture new, exactly as described.")
+    return f"{shot[:1].upper() + shot[1:] + ': ' if shot else ''}{s['prompt'].rstrip('.')}. {' '.join(use)} {style(plan)}. {frame_words}{NO_TEXT}".replace(".  ", ". ")
 
 
 def draw(d, plan, s):
@@ -846,7 +852,7 @@ def gate(d, plan, todo):
         ask = GATE.format(brief=image_prompt(plan, s), talk=", a face hidden, turned away or too small to lip-sync" if s["show"] == "talk" else "")
         try:
             text = api.chat(d, st["llm"], [{"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {
-                "url": "data:image/jpeg;base64," + base64.b64encode(small).decode()}}]}], st["max_cost"], est=0.01, what="gate")
+                "url": "data:image/jpeg;base64," + base64.b64encode(small).decode()}}]}], st["max_cost"], est=0.01, what="gate", effort="low")
             problems = [str(x) for x in json.loads(text[text.find("{"):text.rfind("}") + 1]).get("problems") or []]
         except (RuntimeError, ValueError, AttributeError) as e:
             return print(f"  ! still not looked at ({str(e)[:90]})")

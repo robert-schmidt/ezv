@@ -155,13 +155,18 @@ def test_shot_place_and_beats(home, capsys):
                         {"show": "card", "text": "Too dry", "say": "Too dry for anything to live.", "camera": "push-in", "beat": 1}]}
     sc = engine.norm(plan)["scenes"]
     assert sc[0]["shot"] == "medium" and "camera" not in sc[0] and "camera" not in sc[3]  # a framing is not a move; a card has neither
-    assert engine.ref_of(plan, sc[2]) is sc[0] and engine.ref_of(plan, sc[1]) is None  # same place, same cast: drawn after the first
-    assert engine.img_path(d, plan, sc[2]) != engine.img_path(d, plan, sc[0])
+    sc[0]["ref"] = 2
+    assert engine.ref_of(plan, sc[2]) is None and engine.ref_of(plan, sc[0]) is None  # only the plan's own 'ref', and only to an earlier scene
+    del sc[0]["ref"]
+    sc[2]["ref"] = 0
+    assert engine.ref_of(plan, sc[2]) is sc[0] and engine.img_path(d, plan, sc[2]) != engine.img_path(d, plan, sc[0])
     assert "empty-location reference" in engine.image_prompt(plan, sc[0]) and "earlier still" in engine.image_prompt(plan, sc[2])
+    assert engine.image_prompt(plan, sc[2]).startswith("Close-up, shallow depth of field: A leans in. The same person")  # the framing leads
     assert engine.check(d, plan, online=False)
     out = capsys.readouterr().out
     assert "no 'blocking'" in out and "no 'beats'" not in out
     plan["places"]["studio"]["blocking"] = "A frame-left facing right, B frame-right facing left"
+    assert "frame-left" not in engine.image_prompt(plan, sc[0]) and "frame-left" in engine.image_prompt(plan, sc[0] | {"cast": ["a", "b"]})  # only when both are in it
     plan["beats"].append({"point": "So it keeps for millennia", "link": "therefore"})
     sc[3]["beat"] = 5
     assert not engine.check(d, plan, online=False)
@@ -255,3 +260,10 @@ def test_writer_outline_patch_and_editor(home, monkeypatch):
     asked.clear()
     assert writer.write(d, plan, "honey")  # an editor's fix that breaks the check is dropped: the writer's plan stands
     assert json.loads((d / "plan.json").read_text())["scenes"][0]["show"] == "image"
+
+
+def test_an_answer_cut_off_mid_thought_is_asked_again_at_low_effort(home, monkeypatch):
+    d, plan = writer.new("e", "explainer", "short", "high", seed=1)
+    calls = []
+    monkeypatch.setattr(api, "chat", lambda d, model, messages, *a, **k: calls.append((k["effort"], k["max_tokens"], len(messages))) or ("" if len(calls) == 1 else '{"a": 1}'))
+    assert writer.ask(d, plan, [{"role": "user", "content": "q"}]) == {"a": 1} and calls == [("high", 32000, 1), ("low", 16000, 1)]
