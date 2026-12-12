@@ -185,8 +185,8 @@ const handlers = {
   },
   async open(what, arg) {
     if (what === 'link') {
-      const url = { ...ABOUT.links, ...Object.fromEntries((ABOUT.donate || []).map((d) => [`donate:${d.name}`, d.url])) }[arg];
-      if (url && /^https:\/\//.test(url)) await shell.openExternal(url);
+      const url = Object.hasOwn(ABOUT.links, arg) ? ABOUT.links[arg] : '';  // only the links the app ships with
+      if (/^https:\/\//.test(url)) await shell.openExternal(url);
     } else if (what === 'show') {
       const p = inside(arg, 'out', 'video.mp4');
       if (p && fs.existsSync(p)) shell.showItemInFolder(p); else if (inside(arg)) await shell.openPath(inside(arg));

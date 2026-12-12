@@ -382,8 +382,6 @@ function renderAbout() {
     <p>This window is a face for the ezv command line, which does all the work and is updated on its own, in Settings.
       There is no ezv account. Your key and your videos stay on this computer; paid work goes to OpenRouter with your own key.</p>
     <p class="row"><button class="primary" data-link="repo">Source on GitHub</button><button data-link="issues">Report a problem</button><button class="quiet" data-link="licence">MIT licence</button></p>
-    ${a.about.donate.length ? `<h2>Support ezv</h2><p>ezv is free. If it saved you time, you can say thanks here.</p>
-      <p class="row">${a.about.donate.map((d) => `<button data-link="donate:${esc(d.name)}">${esc(d.name)}</button>`).join('')}</p>` : ''}
     <h2>Built on</h2>
     <p>Every model is called through OpenRouter and paid from your credit there. Remotion and ffmpeg do the edit,
       yt-dlp fetches openly licensed footage, uv installs the command line, Electron draws this window.</p>
