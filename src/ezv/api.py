@@ -38,9 +38,10 @@ def call(path, body=None, raw=False, timeout=600, files=None, tries=5):
         for k, f in files.items():
             data += f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{f.name}"\r\n\r\n'.encode() + f.read_bytes() + b"\r\n"
         data, ctype = data + f"--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
-    headers = {"Content-Type": ctype, "User-Agent": UA, "HTTP-Referer": "https://github.com/robert-schmidt/ezv", "X-Title": "ezv"}
-    if url.startswith(API):  # the key only ever goes to openrouter.ai
-        headers["Authorization"] = f"Bearer {key()}"
+    headers = {"Content-Type": ctype, "User-Agent": UA}
+    if url.startswith(API):  # the key only ever goes to openrouter.ai, and so does the app attribution (openrouter.ai/docs/app-attribution)
+        headers |= {"Authorization": f"Bearer {key()}", "HTTP-Referer": "https://github.com/robert-schmidt/ezv",
+                    "X-OpenRouter-Title": "ezv", "X-OpenRouter-Categories": "video-gen"}
     req = urllib.request.Request(url, data=data, headers=headers)
     for attempt in range(tries):
         try:

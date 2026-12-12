@@ -21,6 +21,7 @@ const PAGE = new Set(['index.html', 'app.css', 'app.js']);
 const INSTALL = 'ezv-video @ https://github.com/robert-schmidt/ezv/archive/refs/heads/main.zip';  // no git needed
 
 let win, ezv, cli, PATH = process.env.PATH || '';
+let update = { state: 'off' }, updater = null;  // off: a development copy, which does not update itself
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -118,9 +119,36 @@ function fixes() {
   };
 }
 
+// ---- updates. A release build asks GitHub (the "publish" entry in package.json) whether there is a newer release, downloads it
+// and says so. It is installed when the person presses "Restart to update" or next quits, never in the middle of something:
+// videos being made are the CLI's own processes and carry on either way. macOS installs only what is signed by the same developer.
+function updates() {
+  if (!app.isPackaged || !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return;
+  const test = process.env.EZV_APP_SELFTEST === 'update';  // the built app updates itself and says how it went
+  updater = require('electron-updater').autoUpdater;
+  updater.logger = null;
+  const say = (s) => {
+    update = s;
+    win?.webContents.send('update', s);
+    if (!test) return;
+    if (s.percent === undefined || s.percent % 25 === 0) console.log('update', JSON.stringify(s));
+    if (s.state === 'ready') updater.quitAndInstall(true, true);
+    if (s.state === 'latest' || s.state === 'failed') app.exit(s.state === 'latest' ? 0 : 1);
+  };
+  updater.on('checking-for-update', () => say({ state: 'checking' }));
+  updater.on('update-not-available', () => say({ state: 'latest' }));
+  updater.on('update-available', (i) => say({ state: 'downloading', version: i.version, percent: 0 }));
+  updater.on('download-progress', (p) => { const percent = Math.floor(p.percent); if (percent !== update.percent) say({ ...update, percent }); });
+  updater.on('update-downloaded', (i) => say({ state: 'ready', version: i.version }));
+  updater.on('error', (e) => say({ state: 'failed', error: String(e?.message || e).split('\n')[0].slice(0, 200) }));
+  updater.check = () => { if (!['checking', 'downloading', 'ready'].includes(update.state)) updater.checkForUpdates().catch(() => {}); };  // failures arrive as 'error'
+  setTimeout(updater.check, test ? 0 : 8000);
+  setInterval(updater.check, 4 * 3600000);
+}
+
 async function state() {
   const f = fixes();
-  return { cli, version: ezv ? (await ezv.ready.catch(() => null))?.serverInfo?.version : null, app: app.getVersion(), workdir: workdir(), win: WIN,
+  return { cli, update, version: ezv ? (await ezv.ready.catch(() => null))?.serverInfo?.version : null, app: app.getVersion(), workdir: workdir(), win: WIN,
     mac: process.platform === 'darwin', about: ABOUT, fixes: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v ? v.map((a) => path.basename(a) === a || a.includes(' ') ? a : path.basename(a)).join(' ') : null])) };
 }
 
@@ -166,6 +194,11 @@ const handlers = {
       const p = inside(arg, 'plan.json');
       if (p && fs.existsSync(p)) await shell.openPath(p);
     } else if (what === 'videos') await shell.openPath(workdir());
+  },
+  update(what) {
+    if (what === 'check') updater?.check();
+    if (what === 'install' && update.state === 'ready') updater.quitAndInstall(true, true);  // quietly, and the app comes back
+    return update;
   },
   // money is about to be spent without another question: say how much, once
   async confirm(message, detail, button) {
@@ -221,7 +254,8 @@ app.whenReady().then(async () => {
   win.on('closed', () => { win = null; });
   await win.loadURL('app://ezv/index.html');
 
-  if (process.env.EZV_APP_SELFTEST) {  // the built app checks itself: window up, CLI found and answering
+  updates();
+  if (process.env.EZV_APP_SELFTEST && process.env.EZV_APP_SELFTEST !== 'update') {  // the built app checks itself: window up, CLI found and answering
     const s = await state();
     const list = s.cli ? await handlers.tool('ezv_list').catch((e) => `error: ${e.message}`) : null;
     const ui = await win.webContents.executeJavaScript('document.querySelector("#side .mark") ? document.title : ""');

@@ -316,3 +316,24 @@ def test_no_key_and_no_catalogue_is_not_the_end(home, monkeypatch):
     monkeypatch.setattr(presets, "resolve", no_key)
     with pytest.raises(Exception, match="No OpenRouter API key"):  # a tool's error, not the server's exit
         asyncio.run(app.call_tool("ezv_roll", {}))
+
+
+def test_the_key_and_the_attribution_go_to_openrouter_only(home, monkeypatch):
+    seen = []
+
+    class Reply:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"{}"
+
+    def urlopen(req, timeout=None):
+        seen.append({k.lower(): v for k, v in req.header_items()})
+        return Reply()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    monkeypatch.setattr(api.urllib.request, "urlopen", urlopen)
+    api.call("/key")
+    api.call("https://example.org/file.json")
+    ours, theirs = seen
+    assert ours["authorization"] == "Bearer sk-or-v1-test" and ours["x-openrouter-title"] == "ezv" and ours["x-openrouter-categories"] == "video-gen"
+    assert ours["http-referer"].endswith("/ezv")
+    assert not {"authorization", "http-referer", "x-openrouter-title"} & set(theirs)

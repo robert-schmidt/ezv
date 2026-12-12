@@ -9,7 +9,11 @@
     "node": "https://nodejs.org/en/download",
     "yt-dlp": "https://github.com/yt-dlp/yt-dlp#installation",
     "uv": "https://docs.astral.sh/uv/getting-started/installation/",
-    "brew": "https://brew.sh"
+    "brew": "https://brew.sh",
+    "releases": "https://github.com/robert-schmidt/ezv/releases/latest",
+    "openrouter": "https://openrouter.ai",
+    "remotion": "https://www.remotion.dev",
+    "electron": "https://www.electronjs.org"
   },
   "donate": []
 }

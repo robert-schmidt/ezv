@@ -10,7 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/bridge.mjs && node test/e2e.mjs",
-    "dist": "electron-builder"
+    "dist": "electron-builder --publish never"
   },
   "devDependencies": {
     "electron": "44.5.1",
@@ -46,6 +46,13 @@
             "arm64",
             "x64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
         }
       ],
       "hardenedRuntime": true,
@@ -59,6 +66,14 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     },
-    "artifactName": "ezv-${version}-${os}-${arch}.${ext}"
+    "artifactName": "ezv-${version}-${os}-${arch}.${ext}",
+    "publish": {
+      "provider": "github",
+      "owner": "robert-schmidt",
+      "repo": "ezv"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

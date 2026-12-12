@@ -24,6 +24,9 @@ the same instructions.
 - `app/`: the desktop app (Electron, plain JS, no bundler). `main.js` is the only code that touches the machine; `mcp.js` speaks to
   `ezv mcp`; `app.js` is the page. It holds no video logic: a button is an MCP tool call, so new behaviour goes in the CLI first.
   `cd app && npm test` drives the real window against the real CLI on a copy of a finished video, without spending.
+- Releases: a GitHub Release is always an app release, tagged `app-vX.Y.Z` and carrying everything `npm run dist` wrote for both
+  systems (dmg, zip, exe, blockmaps, `latest-mac.yml`, `latest.yml`): installed apps read the latest release to update themselves.
+  CLI versions are plain tags (`vX.Y.Z`). Never publish a release without the app's files.
 - Offline tests: `.venv/bin/pytest`. Never spend in tests; e2e runs are manual (`ezv make … -m low`).
 - The API key only goes to openrouter.ai (`api.call` adds it only for that host). Keep it that way.
 - Stdlib first; a new dependency needs a reason.

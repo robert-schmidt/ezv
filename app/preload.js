@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const ask = (name) => (...args) => ipcRenderer.invoke(name, ...args);
 contextBridge.exposeInMainWorld('ezv', {
   state: ask('state'), tool: ask('tool'), setKey: ask('setKey'), defaults: ask('defaults'), chooseFolder: ask('chooseFolder'),
-  fix: ask('fix'), open: ask('open'), trash: ask('trash'), confirm: ask('confirm'),
+  fix: ask('fix'), open: ask('open'), trash: ask('trash'), confirm: ask('confirm'), update: ask('update'),
   onLog: (fn) => ipcRenderer.on('log', (_e, line) => fn(line)),
+  onUpdate: (fn) => ipcRenderer.on('update', (_e, s) => fn(s)),
 });

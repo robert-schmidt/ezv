@@ -15,6 +15,8 @@ fs.mkdirSync(shots, { recursive: true });
 fs.mkdirSync(path.join(tmp, 'data'));
 fs.cpSync(video, path.join(tmp, 'videos', 'octopus'), { recursive: true });  // a copy: the original is never touched
 fs.rmSync(path.join(tmp, 'videos', 'octopus', 'job.json'), { force: true });
+fs.mkdirSync(path.join(tmp, 'videos', 'draft'));  // a second video with a script and nothing made yet: the state after "Write the script"
+for (const f of ['plan.json', 'script.md']) fs.copyFileSync(path.join(video, f), path.join(tmp, 'videos', 'draft', f));
 fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), JSON.stringify({ workdir: path.join(tmp, 'videos') }));
 const env = { ...process.env, EZV_APP_DATA: path.join(tmp, 'data'), EZV_HOME: path.join(tmp, 'home'), EZV_APP_DRIVE: path.join(here, 'drive.js'), EZV_APP_SHOTS: shots };
 delete env.OPENROUTER_API_KEY;  // never a real key in this test

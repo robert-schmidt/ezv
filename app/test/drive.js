@@ -28,7 +28,7 @@ module.exports = async (win, app) => {
       await click('[data-fix=cli]');
       await until('the install', `[...document.querySelectorAll('.needs li.ok b')].some((b) => b.textContent === 'ezv command line')`, 240000);
       ok((await text('#fixlog')).includes('Done.'), 'Install puts the CLI there and the app finds it');
-      ok((await js(`return [...document.querySelectorAll('.needs li.miss b')].map((b) => b.textContent).join(', ')`)).startsWith('ffmpeg, Node.js'), 'what is still missing is listed, each with a way to get it');
+      ok((await js(`return [...document.querySelectorAll('.needs li.miss b')].map((b) => b.textContent).join(', ')`)).startsWith('OpenRouter, ffmpeg, Node.js'), 'what is still missing is listed, each with a way to get it');
       await shot('f2-cli-installed');
       console.log('e2e ok');
       return app.exit(0);
@@ -38,7 +38,7 @@ module.exports = async (win, app) => {
     ok(await js(`return document.querySelector('#idea textarea').disabled`), 'and nothing can be started');
     await shot('1-first-run');
 
-    await click('#videos .vid');
+    await click('#videos [data-slug=octopus]');
     await until('the video to load', `document.querySelector('.player video')?.readyState >= 1`);
     ok(await js(`return document.querySelector('video').duration`) > 30, 'a finished video opens and plays from the videos folder');
     const at = await js(`const v = document.querySelector('video'); v.currentTime = 20; await new Promise((r) => v.addEventListener('seeked', r, { once: true })); return v.currentTime`);
@@ -53,12 +53,20 @@ module.exports = async (win, app) => {
     await click('[data-view=settings]');
     await until('settings', `document.querySelector('.needs')`);
     ok(await js(`return document.querySelectorAll('.needs li.ok').length`) >= 4, 'settings list what ezv needs and what is there');
+    const needs = (cls) => js(`return [...document.querySelectorAll('.needs li${cls}')].find((li) => li.querySelector('b').textContent === 'OpenRouter')?.textContent || ''`);
+    ok((await needs('.miss')).includes('Get a key'), 'OpenRouter is listed with the other things ezv needs, and a key is what is missing');
     await shot('6-settings');
     await js(`const f = document.querySelector('#key'); f.key.value = 'sk-or-v1-not-a-real-key-000000000000'; f.requestSubmit()`);
     await until('the key to be saved', `document.querySelector('#key input')?.placeholder.startsWith('Paste a new')`, 40000);
     ok(true, 'a key is saved through ezv init');
+    ok((await needs('.miss')).includes('does not accept the key'), 'a key OpenRouter refuses is named in the same list');
 
-    await click('#videos .vid');
+    await click('#videos [data-slug=draft]');
+    await until('the price of a video that has only a script', `document.querySelector('#estimate .price b')`, 60000);
+    ok(/OpenRouter credit/.test(await text('#estimate .from')), `the price says where the money comes from: ${await text('#estimate .price')}. ${(await text('#estimate .from')).replace(/\s+/g, ' ').trim()}`);
+    await shot('6c-price');
+
+    await click('#videos [data-slug=octopus]');
     await until('the video again', `document.querySelector('.player video')`);
     await click('[data-act=render]');
     await until('the edit to start', `document.querySelector('#progress:not([hidden]) .now')?.textContent === 'Edit'`);
@@ -91,8 +99,21 @@ module.exports = async (win, app) => {
     ok((await text('.block.bad pre')).length > 10, `a failed script says why: ${(await text('.block.bad pre')).split('\n').pop().slice(0, 110)}`);
     await shot('9-failed');
 
+    // a balance as the CLI reports one (the test key has none), and a new version as the updater reports one
+    await click('[data-view=settings]');
+    await until('settings again', `document.querySelector('.needs')`);
+    await js(`S.doctor = { ...S.doctor, key: 'set', openrouter: 'ok, $4.20 credit' }; credit(); renderSettings()`);
+    ok((await text('#credit')) === '$4.20 credit on OpenRouter', `the balance says whose it is: ${await text('#credit')}`);
+    ok((await needs('.ok')).includes('$4.20 credit'), 'and OpenRouter is ticked in the list of needs, with the credit left');
+    await shot('6b-openrouter');
+    ok(await js(`return document.querySelector('#update').hidden`), 'no update is offered until one is downloaded');
+    win.webContents.send('update', { state: 'ready', version: '9.9.9' });
+    await until('the update to be offered', `!document.querySelector('#update').hidden`);
     await click('[data-view=about]');
     await until('about', `document.querySelector('.colophon .mark')`);
+    ok((await text('#updates')).includes('9.9.9') && (await text('#updates')).includes('Restart to update'), 'a downloaded version is offered in the sidebar and in About');
+    ok((await text('.colophon')).includes('OpenRouter') && await js(`return !!document.querySelector('.colophon [data-link=openrouter]')`), 'About names what ezv is built on, OpenRouter first');
+    await js(`document.querySelector('#main').scrollTop = 1e6`);
     await shot('10-about');
     console.log('e2e ok');
     app.exit(0);

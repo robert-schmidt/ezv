@@ -51,6 +51,10 @@ details[open] > summary { margin-bottom: 8px; }
 #side footer { display: flex; flex-wrap: wrap; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px; }
 #side footer button.on { color: var(--text); }
 #credit { flex-basis: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+.from { color: var(--mute); font-size: 13px; }
+.from button { margin-left: 4px; }
+#updates { align-items: center; min-height: 32px; }
+#update { flex-basis: 100%; text-align: left; margin-bottom: 6px; border-color: var(--amber); color: var(--amber); }
 
 #main { overflow-y: auto; outline: none; }
 .mac #main { -webkit-app-region: no-drag; }

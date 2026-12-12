@@ -7,6 +7,7 @@
 <img src="https://img.shields.io/badge/models-OpenRouter-orange" alt="OpenRouter">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
 <a href="https://github.com/robert-schmidt/ezv/tags"><img src="https://img.shields.io/github/v/tag/robert-schmidt/ezv?label=version&color=ffb547" alt="version"></a>
+<a href="https://github.com/robert-schmidt/ezv/releases/latest"><img src="https://img.shields.io/github/v/release/robert-schmidt/ezv?label=desktop%20app&color=ffb547" alt="desktop app"></a>
 </p>
 
 # ezv
@@ -65,8 +66,13 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 
 ## Install
 
-Needs Python 3.10+, [ffmpeg](https://ffmpeg.org) and [Node.js](https://nodejs.org) 18+ (for the renderer).
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) is optional (YouTube footage). You need an [OpenRouter key](https://openrouter.ai/keys) with some credit.
+| ezv needs | For |
+|---|---|
+| An [OpenRouter](https://openrouter.ai) account | every model: the script, voices, pictures, clips, lip-sync. One [key](https://openrouter.ai/keys), pay as you go, no subscription. Every amount ezv shows (credit, estimates, spend) is your own OpenRouter credit; ezv is free and takes nothing. |
+| Python 3.10+ | ezv itself |
+| [ffmpeg](https://ffmpeg.org) | cutting, mixing and encoding |
+| [Node.js](https://nodejs.org) 18+ | the renderer ([Remotion](https://www.remotion.dev)) |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | optional: openly licensed footage from YouTube |
 
 ```bash
 uv tool install git+https://github.com/robert-schmidt/ezv      # or: pipx install git+https://github.com/robert-schmidt/ezv
@@ -81,7 +87,11 @@ Update with `uv tool upgrade ezv-video`. Remove with `uv tool uninstall ezv-vide
 ## The desktop app
 
 For people who would rather not type commands: your videos on the left, one video's story on the right. Type the idea, read
-the script and the price, press Make. There is no account, and the key stays on your computer.
+the script and the price, press Make. There is no ezv account, and the key stays on your computer.
+
+**Download:** the [latest release](https://github.com/robert-schmidt/ezv/releases/latest) has a `.dmg` for Apple silicon and
+for Intel Macs (signed and notarized) and a setup `.exe` for Windows (not code-signed, so SmartScreen asks once: More info → Run
+anyway). The app keeps itself up to date from there.
 
 <p align="center"><img src="docs/app-new.jpg" width="100%" alt="The ezv app: a field asking what the video should be about, with kind, shape, quality, length and a spending limit under it"></p>
 
@@ -101,17 +111,21 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
   shows the command it runs.
 - **The key:** pasted once in Settings, handed to `ezv init` and stored by ezv itself (0600). The app keeps no copy.
 - **Money:** the script comes first and costs cents; the price of the video is shown before anything else is spent; every video
-  has a spending limit; a running video can be stopped, and what was made is kept.
+  has a spending limit; a running video can be stopped, and what was made is kept. It is all paid from your own
+  [OpenRouter](https://openrouter.ai) credit, which the sidebar shows; ezv is free.
+- **Updates:** a new version of the app is downloaded in the background from this repository's releases and installed when you
+  press Restart to update, or the next time you quit. Videos being made carry on. The command line is updated on its own, in Settings.
 
 ```bash
 cd app && npm install
 npm start          # run it
 npm test           # drives the real window against the real CLI on a copy of a finished video; spends nothing
-npm run dist       # installers in app/dist: a dmg for Apple and Intel Macs, a setup .exe for Windows (npm run dist -- --win)
+npm run dist       # installers in app/dist: a dmg and a zip for Apple and Intel Macs, a setup .exe for Windows (npm run dist -- --win)
 ```
 
 On a Mac with a Developer ID certificate in the keychain the build is signed with it, and notarized when `APPLE_KEYCHAIN_PROFILE`
-names a `notarytool` profile. The Windows installer is not code-signed, so SmartScreen asks once (More info → Run anyway).
+names a `notarytool` profile. The Windows installer is not code-signed. A release is everything the build wrote (installers, zips,
+blockmaps, `latest-mac.yml`, `latest.yml`) on a GitHub release tagged `app-v<version>`: installed apps read the latest release.
 
 ## Use it from your AI tool
 
@@ -371,7 +385,7 @@ git clone https://github.com/robert-schmidt/ezv && cd ezv
 uv venv && uv pip install -e ".[test]" && .venv/bin/pytest     # offline tests, no network, no spend
 ```
 
-Python stdlib + numpy (music) + the [MCP SDK](https://github.com/modelcontextprotocol/python-sdk); ffmpeg and yt-dlp;
+[OpenRouter](https://openrouter.ai) for every model; Python stdlib + numpy (music) + the [MCP SDK](https://github.com/modelcontextprotocol/python-sdk); ffmpeg and yt-dlp;
 [Remotion](https://www.remotion.dev) for the render (`src/ezv/remotion`). Layout and conventions: [AGENTS.md](AGENTS.md).
 
 Remotion is free for individuals and companies of up to 3 people; larger companies need a
