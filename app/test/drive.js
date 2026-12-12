@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-module.exports = async (win, app) => {
+module.exports = async (win, app, asked) => {
   const shots = process.env.EZV_APP_SHOTS;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const js = (code) => win.webContents.executeJavaScript(`(async () => { ${code} })()`);
@@ -19,6 +19,7 @@ module.exports = async (win, app) => {
   const click = (sel) => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
   const text = (sel) => js(`return document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
   const ok = (cond, what) => { if (!cond) throw new Error(what); console.log('e2e ✓', what); };
+  const last = () => asked.at(-1) || {};  // the last thing the app asked permission for
 
   try {
     if (process.env.EZV_APP_SCENARIO === 'fresh') {  // nothing installed but uv: the app says so and installs the CLI itself
@@ -26,6 +27,8 @@ module.exports = async (win, app) => {
       ok(true, 'with no ezv on the machine the app opens on setup and offers to install it');
       await shot('f1-nothing-installed');
       await click('[data-fix=cli]');
+      await sleep(500);
+      ok(/uv tool install/.test(last().detail), `installing is asked first, with the command: ${last().detail.slice(0, 60)}`);
       await until('the install', `[...document.querySelectorAll('.needs li.ok b')].some((b) => b.textContent === 'ezv command line')`, 240000);
       ok((await text('#fixlog')).includes('Done.'), 'Install puts the CLI there and the app finds it');
       ok((await js(`return [...document.querySelectorAll('.needs li.miss b')].map((b) => b.textContent).join(', ')`)).startsWith('OpenRouter, ffmpeg, Node.js'), 'what is still missing is listed, each with a way to get it');
@@ -64,6 +67,12 @@ module.exports = async (win, app) => {
     await click('#videos [data-slug=draft]');
     await until('the price of a video that has only a script', `document.querySelector('#estimate .price b')`, 60000);
     ok(/OpenRouter credit/.test(await text('#estimate .from')), `the price says where the money comes from: ${await text('#estimate .price')}. ${(await text('#estimate .from')).replace(/\s+/g, ' ').trim()}`);
+    asked.refuse = true;
+    await click('#estimate [data-act=run]');
+    await sleep(500);
+    await sleep(600);
+    ok(/^Make the video for about \$\d/.test(last().message) && /OpenRouter credit/.test(last().detail) && await js(`return document.querySelector('#progress').hidden`), `making a video asks first, with the price, and No means nothing runs: ${last().message}`);
+    asked.refuse = false;
     await shot('6c-price');
 
     await click('#videos [data-slug=octopus]');
@@ -84,6 +93,37 @@ module.exports = async (win, app) => {
     await until('the new video to load', `document.querySelector('.player video')?.readyState >= 1`);
     ok(true, 'editing again from the cache runs to the end');
 
+    // changing a finished video: by hand (free to save, priced before it is made), undone, and in words (asked first)
+    await until('the change box', `document.querySelector('#change [data-act=scenes]')`, 60000);
+    ok(await js(`return document.querySelector('#estimate').hidden`), 'a finished video that shows its script is offered nothing to pay for');
+    ok(/Rewriting costs (under|about) \$/.test(await text('#change .hint')), `asking for a change says its price first: ${(await text('#change .hint')).split('.')[0]}`);
+    await js(`document.querySelector('#change').scrollIntoView()`);
+    await shot('5c-change');
+    await click('#change [data-act=scenes]');
+    await until('the scenes', `document.querySelectorAll('.scene').length > 5 && document.querySelector('.scene img')?.complete`);
+    ok(await js(`return document.querySelectorAll('.scene img').length > 3 && [...document.querySelectorAll('.scene img')].every((i) => i.naturalWidth > 0)`), 'every scene is listed with its picture, its line and what it shows');
+    await shot('5d-scenes');
+    await js(`const f = document.querySelector('#edit'), el = [...f.querySelectorAll('.scene')].find((s) => /, picture/.test(s.querySelector('legend').textContent)).querySelector('textarea[name^=prompt]'); el.value += ' at dusk'; f.requestSubmit()`);
+    await until('the price of the change', `document.querySelector('#estimate h2')?.textContent === 'The video is older than its script' && document.querySelector('#estimate .price b')`, 60000);
+    ok(/pictures/i.test(await text('#estimate .from')) && !/voices|clips/i.test(await text('#estimate .from')), `one changed picture is priced alone: ${(await text('#estimate .price')).trim()}. ${(await text('#estimate .from')).split('.')[0]}`);
+    await shot('5e-price-of-change');
+    asked.refuse = true;
+    await click('#estimate [data-act=run]');
+    await sleep(600);
+    ok(/^Make the changes for (under|about) \$/.test(last().message) && await js(`return document.querySelector('#progress').hidden`), `making the change asks first: ${last().message}`);
+    asked.refuse = false;
+    await click('#change [data-act=undo]');
+    await until('the undo', `document.querySelector('#change') && document.querySelector('#estimate').hidden && !document.querySelector('.live')`, 60000);
+    ok(true, 'undo brings the script back, and with it a video that needs nothing');
+    const n = asked.length;
+    await js(`const f = document.querySelector('#revise'); f.change.value = 'make the opening line shorter'; f.requestSubmit()`);
+    await sleep(500);
+    await until('the rewrite to start or fail', `document.querySelector('#progress:not([hidden]) h2')?.textContent === 'Rewriting the script' || document.querySelector('.block.bad')`, 30000);
+    ok(asked.length === n + 1 && /^Rewrite the script for (under|about) \$/.test(last().message), `a change asked for in words is asked about first: ${last().message}`);
+    await until('the rewrite to fail', `document.querySelector('.block.bad h2')?.textContent === 'The change was not made'`, 120000);
+    ok((await text('.block.bad')).includes('The script is as it was'), `a change that cannot be made says so and leaves the script alone: ${(await text('.block.bad pre')).slice(0, 80)}`);
+    await shot('5f-change-failed');
+
     await click('#new');
     await until('the form', `document.querySelector('#idea textarea') && !document.querySelector('#idea textarea').disabled`);
     await until('the limit of the default quality', `document.querySelector('#idea [name=max_cost]').placeholder`);
@@ -93,7 +133,9 @@ module.exports = async (win, app) => {
     ok(true, `the spending limit follows the quality: ${before} becomes ${await js(`return document.querySelector('#idea [name=max_cost]').placeholder`)}`);
     await shot('7-new');
     await click('#idea button[value=script]');
+    await sleep(500);
     await until('the writer to start', `document.querySelector('#progress:not([hidden]) .now')?.textContent === 'Script'`);
+    ok(/^Write the script for (about \$|under \$|a few cents)/.test(last().message), `writing a script asks first, with its price: ${last().message}`);
     await shot('8-writing');
     await until('the writer to fail', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 180000);
     ok((await text('.block.bad pre')).length > 10, `a failed script says why: ${(await text('.block.bad pre')).split('\n').pop().slice(0, 110)}`);

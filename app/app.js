@@ -3,6 +3,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => '$' + Number(n || 0).toFixed(2);
+const about = (n) => (n === undefined || n === null ? 'a few cents' : n < 0.01 ? 'under $0.01' : `about ${money(n)}`);
 const cap = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
 const media = (slug, rel, t = '') => `media://v/${encodeURIComponent(slug)}/${rel}${t ? '?t=' + encodeURIComponent(t) : ''}`;
 const main = $('#main');
@@ -26,6 +27,8 @@ const HINTS = [
   [/HTTP 402|balance \$/, 'OpenRouter says there is not enough credit for this. Top up, then carry on.'],
   [/^budget|max_cost/, 'This would cost more than the spending limit. Raise the limit or pick a lower quality.'],
 ];
+const KINDS = { image: 'picture', video: 'moving picture', t2v: 'clip', talk: 'someone talking', footage: 'footage', card: 'card', title: 'title', stat: 'number', chart: 'chart' };
+const PAID = { images: 'pictures', clips: 'clips', lipsync: 'talking clips', voice: 'voices', sfx: 'sound effects', thumbs: 'thumbnails' };
 const plain = (err) => { const h = HINTS.find(([re]) => re.test(err || '')); return h ? `<p>${h[1]}</p>` : ''; };
 
 const S = { app: null, options: null, doctor: null, credit: null, videos: [], view: 'new', slug: null, v: null, timer: null, draft: {}, pending: null, busy: null, log: [] };
@@ -41,6 +44,13 @@ const words = (e) => String(e?.message || e).replace(/^Error invoking remote met
 async function tool(name, args) {
   try { return await ezv.tool(name, args); } catch (e) { toast(words(e)); throw e; }
 }
+// Nothing is paid for before its price is said, in a dialog that can be refused. Free things (usd 0) are not asked about.
+async function pay(usd, verb, more = '') {
+  if (usd === 0) return true;
+  return ezv.confirm(`${verb} for ${about(usd)}?`, `It is paid from your OpenRouter credit${S.credit ? `, which has $${S.credit} left` : ''}. ${more}`.trim(), verb);
+}
+// changing a written video, undo and posting arrived in ezv 0.3.0: an older command line is offered its update instead
+const can = () => { const [a, b] = String(S.app.version || '0.0').split('.').map(Number); return a > 0 || b >= 3; };
 
 // ---- what is missing before a first video
 function problems() {
@@ -142,7 +152,7 @@ function renderNew() {
         <button class="primary" name="go" value="script" ${miss.length ? 'disabled' : ''}>Write the script</button>
         <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
       </div>
-      <p class="hint">The script costs a few cents. You read it, and see the price of the video, before anything else is spent.
+      <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
         Making the whole video goes straight through, up to the spending limit.
         ezv is free; the models are paid from your own OpenRouter credit.</p>
     </form>
@@ -161,6 +171,8 @@ async function shape() {
   if (r && $('#idea') === f) {
     f.length.placeholder = `${r.settings.length}`;
     f.max_cost.placeholder = Number(r.settings.max_cost).toFixed(2);
+    S.draft.script_usd = r.script_usd;
+    $('#scriptcost').textContent = `The script costs ${about(r.script_usd)}.`;
   }
 }
 
@@ -174,7 +186,8 @@ async function start(kind) {
   let slug = base;
   for (let n = 2; S.videos.some((v) => v.slug === slug); n++) slug = `${base}-${n}`;  // the same idea twice is two videos
   const limit = money(f.max_cost.value || f.max_cost.placeholder);
-  if (kind === 'make' && !(await ezv.confirm('Make the whole video now?', `This goes straight through and can spend up to ${limit} on OpenRouter without asking again. To see the script and the price first, write the script instead.`, 'Make it'))) return;
+  if (kind === 'make' ? !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your OpenRouter credit without asking again. To see the script and the price first, write the script instead.`, 'Make it'))
+    : !(await pay(S.draft.script_usd, 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))) return;
   S.busy = true;
   try {
     await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0 });
@@ -211,7 +224,7 @@ async function refreshVideo(full) {
     if (S.slug !== slug) return;
     v.check = null;
     renderVideo();
-    if (v.has && !st.running && !v.video) estimate();
+    if (v.has && !st.running) estimate();
     if (was) { refreshList(); if (!st.running) { balance(); setTimeout(balance, 45000); } }  // OpenRouter books a job's cost some seconds late
   } else renderProgress();
   clearTimeout(S.timer);
@@ -230,25 +243,26 @@ function renderVideo() {
     ${idea ? `<p class="said">${esc(idea)}</p>` : ''}
     ${script ? `<section class="block"><h2>The script</h2>
       <div class="page clipped" id="page">${screenplay(script)}</div>
-      <p class="row"><button class="quiet" data-act="unclip">Read the whole script</button><button class="quiet" data-act="plan">Open the plan file</button></p>
+      <p class="row"><button class="quiet" data-act="unclip">Read the whole script</button></p>
     </section>` : ''}
     ${stills ? `<section class="block"><h2>The pictures</h2><img class="sheet" alt="Every still of the video on one sheet" src="${media(st.slug, 'out/stills.jpg', stamp)}"></section>` : ''}
     ${video ? `<section class="block"><h2>The video</h2>
       <div class="player ${ASPECT[set.aspect] || 'tall'}"><video controls preload="metadata" src="${media(st.slug, 'out/video.mp4', stamp)}"></video></div>
-      <p class="row"><button class="primary" data-act="show">Show the file</button><button data-act="render" ${st.running ? 'disabled' : ''}>Edit it again</button></p>
+      <p class="row"><button class="primary" data-act="show">Show the file</button><button data-act="render" ${st.running ? 'disabled' : ''} title="Free: the same voices, pictures and clips are cut together again.">Edit it again, free</button></p>
       ${desc ? `<details><summary>Title, description and credits for uploading</summary><pre>${esc(desc)}</pre></details>` : ''}
     </section>` : ''}
+    <section class="block" id="change" hidden></section>
+    <section class="block" id="scenes" hidden></section>
     <section class="block" id="estimate" hidden></section>
     <section class="block" id="progress" hidden></section>
     ${!st.running && !has ? `<section class="block bad"><h2>The script was not written</h2>
       ${plain(st.error)}<pre>${esc(st.error || 'Nothing was logged.')}</pre>
       <p class="row"><button data-act="again">Start again</button><button class="quiet" data-act="trash">Delete</button></p></section>` : ''}
-    ${st.error && has && !st.running ? `<section class="block bad"><h2>${st.error === 'stopped' ? 'Stopped' : 'It stopped before the end'}</h2>
-      ${st.error === 'stopped' ? '<p>Nothing more is being spent. Everything made so far is kept, so carrying on does not pay for it twice.</p>' : `${plain(st.error)}<pre>${esc(st.error)}</pre>`}
-
-      ${video ? '' : '<p class="row"><button data-act="run">Carry on</button></p>'}</section>` : ''}
+    ${st.error && has && !st.running ? `<section class="block bad"><h2>${st.error === 'stopped' ? 'Stopped' : st.job === 'revise' ? 'The change was not made' : 'It stopped before the end'}</h2>
+      ${st.error === 'stopped' ? '<p>Nothing more is being spent. Everything made so far is kept, so carrying on does not pay for it twice.</p>'
+        : `${plain(st.error)}<pre>${esc(st.error)}</pre>${st.job === 'revise' ? '<p>The script is as it was.</p>' : ''}`}</section>` : ''}
     <details class="log"><summary>What ezv printed</summary><pre id="log"></pre></details>
-    <p class="row end"><button class="quiet" data-act="show">Open the folder</button><button class="quiet" data-act="trash">Delete this video</button></p>
+    <p class="row end"><span><button class="quiet" data-act="show">Open the folder</button><button class="quiet" data-act="plan">Open the plan file</button></span><button class="quiet" data-act="trash">Delete this video</button></p>
   </div>`;
   renderProgress();
   main.scrollTop = main.scrollHeight;
@@ -265,29 +279,98 @@ function renderProgress() {
   p.hidden = !st.running;
   if (!st.running) return;
   const now = has ? Math.max(1, STEPS.findIndex(([, stages]) => stages.includes(st.stage))) : 0;
-  p.innerHTML = `<h2>${has ? 'Making the video' : 'Writing the script'}</h2>
-    <ol class="strip">${STEPS.map(([name], i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}"${i === now ? ' aria-current="step"' : ''}>${name}</li>`).join('')}</ol>
+  p.innerHTML = `<h2>${st.job === 'revise' ? 'Rewriting the script' : has ? 'Making the video' : 'Writing the script'}</h2>
+    ${st.job === 'revise' ? '' : `<ol class="strip">${STEPS.map(([name], i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}"${i === now ? ' aria-current="step"' : ''}>${name}</li>`).join('')}</ol>`}
     <p class="live">${esc(lines.pop() || 'Starting')}</p>
     <p class="row"><button data-act="stop">Stop</button></p>`;
 }
 
-// what making it will cost, from the CLI's own check
+// What happens next and what it costs, from the CLI's own check: a video not made yet, or one whose script has changed since.
 async function estimate() {
-  const slug = S.slug, box = $('#estimate');
-  box.hidden = false;
-  box.innerHTML = '<h2>Ready to make</h2><p class="live">Working out the price</p>';
+  const slug = S.slug, box = $('#estimate'), v = S.v;
+  if (!v.video) {
+    box.hidden = false;
+    box.innerHTML = '<h2>Ready to make</h2><p class="live">Working out the price</p>';
+  }
   const c = await ezv.tool('ezv_check', { slug }).catch((e) => ({ ok: false, report: words(e) }));
-  if (S.slug !== slug || !$('#estimate') || S.v.st.running) return;
-  const est = /est\. cost \$([\d.]+)/.exec(c.report), budget = S.v.plan?.settings?.max_cost;
+  if (S.slug !== slug || !$('#estimate') || S.v !== v || v.st.running) return;
+  v.check = c;
+  v.left = c.left ? c.left.total : (/est\. cost \$([\d.]+)/.exec(c.report) || [])[1];  // an older command line says it only in words
+  v.left = v.left === undefined ? undefined : +v.left;
+  renderChange();
+  box.hidden = v.video && !c.stale;  // a finished video that shows its script needs nothing
+  if (box.hidden) return;
+  const budget = c.budget ?? v.plan?.settings?.max_cost, made = c.estimate && c.estimate.total - v.left > 0.004;
   const said = (mark) => c.report.split('\n').filter((l) => l.trim().startsWith(mark)).map((l) => `<li>${esc(l.trim().slice(1).trim())}</li>`).join('');
-  box.innerHTML = `<h2>${c.ok ? 'Ready to make' : 'Not ready yet'}</h2>
-    ${est ? `<p class="price"><b>About $${esc(est[1])}</b>${budget ? ` of the ${money(budget)} you allowed` : ''}</p>
-      <p class="from">Paid from your OpenRouter credit${S.credit ? `, which has $${esc(S.credit)} left` : ''}. <button class="quiet" data-link="credit">Add credit</button></p>` : ''}
+  const kinds = Object.entries(c.left || {}).filter(([k, usd]) => PAID[k] && usd >= 0.0005).map(([k, usd]) => `${PAID[k]} ${usd < 0.01 ? 'under $0.01' : money(usd)}`).join(', ');
+  const changes = v.plan?.revision?.changes || [];
+  box.innerHTML = `<h2>${!c.ok ? 'Not ready yet' : v.video ? 'The video is older than its script' : 'Ready to make'}</h2>
+    ${changes.length ? `<ul class="changes">${changes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${v.left === undefined ? '' : v.left === 0 ? '<p class="price"><b>Free</b> to make: everything it needs is already made, only the edit runs again</p>'
+      : `<p class="price"><b>${esc(cap(about(v.left)))}</b> to make ${v.video ? 'the changes' : made ? 'the rest' : 'it'}</p>
+      <p class="from">${kinds ? `${esc(cap(kinds))}. ` : ''}${made ? 'What is already made is not paid for again. ' : ''}${budget ? `${c.spent >= 0.005 ? `${money(c.spent)} spent so far of` : 'You allowed'} ${money(budget)} for this video. ` : ''}
+        Paid from your OpenRouter credit${S.credit ? `, which has $${esc(S.credit)} left` : ''}. <button class="quiet" data-link="credit">Add credit</button></p>`}
     ${said('✗') ? `<ul class="trouble">${said('✗')}</ul>` : ''}${said('!') ? `<ul class="notes">${said('!')}</ul>` : ''}
     <form id="budget" class="row"><label>Spend at most, $<input name="max" type="number" min="0.05" step="0.05" value="${esc(budget ?? '')}"></label><button>Set</button></form>
-    <p class="row"><button class="primary" data-act="run" ${c.ok ? '' : 'disabled'}>Make the video</button><button class="quiet" data-act="check">Check again</button></p>
+    <p class="row"><button class="primary" data-act="run" ${c.ok ? '' : 'disabled'}>${v.video ? 'Make the changes' : c.spent >= 0.05 && made ? 'Carry on' : 'Make the video'}</button><button class="quiet" data-act="check">Check again</button></p>
     <details><summary>The whole check</summary><pre>${esc(c.report)}</pre></details>`;
   main.scrollTop = main.scrollHeight;
+}
+
+// Changing a video that is written: say it in words (one small writing call), or edit the scenes by hand (free).
+// Either way only what changed is made again, and its price is shown above the button that makes it.
+function renderChange() {
+  const { check: c, has, st } = S.v, box = $('#change');
+  if (!box || !has || st.running) return;
+  box.hidden = false;
+  if (!can() || !c?.scenes) {
+    box.innerHTML = `<h2>Change something</h2><p class="from">Changing a written video needs a newer ezv command line than ${esc(S.app.version || 'this one')}. <button data-view="settings">Update it in Settings</button></p>`;
+    return;
+  }
+  box.innerHTML = `<h2>Change something</h2>
+    <form id="revise"><textarea name="change" rows="2" required placeholder="Say what to change: make the opening shorter, set scene 3 at night, a calmer voice"></textarea>
+      <p class="row"><button class="primary">Rewrite it</button><button type="button" data-act="scenes">Edit the scenes yourself</button>
+        ${c.undo ? '<button type="button" class="quiet" data-act="undo">Undo the last change</button>' : ''}</p></form>
+    <p class="hint">Rewriting costs ${about(c.revise_usd)}. You then see what changed, and what making it again costs, before anything is made.
+      Editing the scenes yourself is free. Only what changes is paid for again.</p>`;
+}
+
+// every scene with what it says and shows, to change by hand; saved through the CLI, which checks it and prices what changed
+function renderScenes() {
+  const { plan, check, stamp } = S.v, box = $('#scenes'), info = check?.scenes || [];
+  const field = (i, s, k, label, rows) => (s[k] === undefined ? '' : `<label>${label}${rows
+    ? `<textarea name="${k}-${i}" rows="${rows}">${esc(s[k])}</textarea>` : `<input name="${k}-${i}" value="${esc(s[k])}">`}</label>`);
+  box.hidden = false;
+  box.innerHTML = `<h2>The scenes</h2>
+    <form id="edit">${plan.scenes.map((s, i) => {
+    const made = info[i] || {}, drawn = ['image', 'video', 'talk', 't2v'].includes(s.show) && s.prompt && !s.file;
+    return `<fieldset class="scene"><legend>Scene ${i + 1}, ${esc(KINDS[s.show] || s.show)}${made.todo?.length ? `<span>to make: ${esc(made.todo.join(', '))}</span>` : ''}</legend>
+      ${made.still ? `<img src="${media(S.slug, made.still, stamp)}" alt="The picture of scene ${i + 1}" loading="lazy">` : '<i></i>'}
+      <div>${field(i, s, 'say', 'Says', 2)}${field(i, s, 'text', 'Text on screen', 0)}${field(i, s, 'prompt', 'Shows', 3)}${field(i, s, 'action', 'What moves', 0)}
+        ${drawn ? `<label class="tick"><input type="checkbox" name="redo-${i}"> Make this ${s.show === 't2v' ? 'clip' : s.show === 'video' ? 'picture and its clip' : 'picture'} again from the same words</label>` : ''}</div>
+    </fieldset>`;
+  }).join('')}
+      <p class="row"><button class="primary">Save the changes</button><button type="button" class="quiet" data-act="closeScenes">Close without saving</button></p>
+      <p class="hint">Saving is free, and can be undone. You see what making the changed scenes costs before anything is made.
+        A changed line has its whole paragraph read again; a changed picture is drawn again, and its clip with it.</p>
+    </form>`;
+  box.scrollIntoView({ block: 'start' });
+}
+
+async function saveScenes(f) {
+  const plan = structuredClone(S.v.plan);
+  let n = 0;
+  plan.scenes.forEach((s, i) => {
+    for (const k of ['say', 'text', 'prompt', 'action']) {
+      const el = f[`${k}-${i}`];
+      if (el && el.value.trim() !== String(s[k]).trim()) { s[k] = el.value.trim(); n++; }
+    }
+    if (f[`redo-${i}`]?.checked) { s.redo = (s.redo || 0) + 1; n++; }
+  });
+  if (!n) return toast('Nothing was changed.');
+  delete plan.revision;  // the note of the last rewrite no longer describes this plan
+  await tool('ezv_plan', { slug: S.slug, plan });
+  refreshVideo(true);
 }
 
 // script.md as a screenplay page: scene headings, action lines, a cue and its line
@@ -357,7 +440,7 @@ function renderSettings() {
 }
 
 async function fix(name) {
-  if (S.busy) return;
+  if (S.busy || !(await ezv.confirm('Run this on your computer?', S.app.fixes[name], 'Run it'))) return;
   S.busy = true;
   const log = $('#fixlog');
   log.hidden = false;
@@ -400,7 +483,15 @@ const ACTS = {
   videos: () => ezv.open('videos'),
   check: () => estimate(),
   again: () => { S.draft = { idea: S.pending?.idea || '' }; show('new'); },
-  run: async () => { await tool('ezv_run', { slug: S.slug, wait_seconds: 0 }); refreshVideo(); },
+  run: async () => {
+    const { left, video, check } = S.v, verb = video ? 'Make the changes' : 'Make the video';
+    if (!(await pay(left, verb, check?.budget ? `It cannot go over the ${money(check.budget)} you allowed for this video.` : ''))) return;
+    await tool('ezv_run', { slug: S.slug, wait_seconds: 0 });
+    refreshVideo();
+  },
+  scenes: () => renderScenes(),
+  closeScenes: () => { $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
+  undo: async () => { await tool('ezv_undo', { slug: S.slug }); toast('The script from before the last change is back. Undo again to return to the change.'); refreshVideo(true); },
   render: async () => { await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
   stop: async () => { await tool('ezv_stop', { slug: S.slug }); refreshVideo(); },
   trash: async () => { if (await ezv.trash(S.slug, S.v?.plan?.title)) { await refreshList(); show('new'); } },
@@ -429,7 +520,13 @@ document.addEventListener('submit', async (e) => {
     const plan = S.v.plan;
     await tool('ezv_plan', { slug: S.slug, plan: { ...plan, settings: { ...plan.settings, max_cost: +f.max.value } } });
     refreshVideo(true);
-  } else if (f.id === 'key') {
+  } else if (f.id === 'revise') {
+    const change = f.change.value.trim();
+    if (!change || !(await pay(S.v.check?.revise_usd, 'Rewrite the script', 'Nothing else is made yet: you see what changed, and what making it again costs, first.'))) return;
+    await tool('ezv_revise', { slug: S.slug, change, wait_seconds: 0 });
+    refreshVideo();
+  } else if (f.id === 'edit') saveScenes(f).catch(() => {});
+  else if (f.id === 'key') {
     const r = await ezv.setKey(f.key.value);
     f.key.value = '';
     if (!r.ok) return toast(r.error);

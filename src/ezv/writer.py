@@ -59,6 +59,15 @@ def new(slug, type_name=None, fmt=None, mode=None, overrides=None, idea=None, se
     return d, plan
 
 
+def script_usd(st) -> float:
+    """About what writing a script costs with these settings, said before it is paid: the guide and the brief go in and a plan comes
+    out, once more when an editor reads it, plus the web search. ponytail: token counts are round guesses (a model that thinks at
+    length costs more); the real figure lands in cost.log."""
+    p = api.model("text", st["llm"]).get("pricing") or {}
+    one = (len(GUIDE) / 4 + 1500) * float(p.get("prompt") or 1e-6) + 6000 * float(p.get("completion") or 4e-6)
+    return round(one * (2 if st.get("edit") else 1) + (0.03 + one / 2 if st.get("research") else 0), 4)
+
+
 def budget_lines(plan) -> list:
     st, dc = plan["settings"], plan["dice"]
     usd_s = api.video_usd_s(api.model("video", st["video_model"]), st["video_res"]) or 0.12
@@ -236,8 +245,8 @@ def screenplay(plan) -> str:
 def keep(d, plan, undo=True):
     """Save the plan and its screenplay. The plan it replaces stays as plan.prev.json, so one step back (`ezv undo`) is always there,
     and free: everything made for the earlier plan is still in the cache."""
-    f = d / "plan.json"
-    if undo and f.exists() and json.loads(f.read_text()).get("scenes"):
+    f, body = d / "plan.json", lambda p: {k: v for k, v in p.items() if k != "settings"}
+    if undo and f.exists() and (old := json.loads(f.read_text())).get("scenes") and body(old) != body(plan):  # a new budget alone is not a step to undo
         shutil.copy(f, d / "plan.prev.json")
     f.write_text(json.dumps(plan, indent=1, ensure_ascii=False))
     if plan.get("scenes"):

@@ -91,6 +91,18 @@ details[open] > summary { margin-bottom: 8px; }
 .trouble { color: var(--bad); padding-left: 18px; }
 .notes { color: var(--mute); padding-left: 18px; font-size: 13px; }
 #budget input { width: 110px; }
+.changes { padding-left: 18px; }
+#revise { display: grid; gap: 10px; }
+#revise textarea, .scene textarea, .scene input:not([type=checkbox]) { width: 100%; resize: vertical; }
+#edit { display: grid; gap: 14px; }
+.scene { display: grid; grid-template-columns: 112px 1fr; gap: 14px; margin: 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 14px; min-width: 0; }
+.scene legend { padding: 0 6px; color: var(--mute); font-size: 12px; }
+.scene legend span { margin-left: 10px; color: var(--amber); }
+.scene > img, .scene > i { width: 112px; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--panel); }
+.scene > div { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.tick { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.tick > * { font-size: 13px; color: var(--mute); }
+.end span { display: flex; }
 .end { border-top: 1px solid var(--line); padding-top: 14px; justify-content: space-between; }
 
 /* the script, as a page on the desk */

@@ -161,10 +161,12 @@ def build() -> MCPServer:
         return GUIDE
 
     @tool(description="Roll the dice for a video (free): resolved settings plus the random shape (structure, a hand of angles/looks/hooks, cast "
-                          "with voices, theme, music). `settings` overrides any setting, e.g. {\"aspect\": \"1:1\", \"max_cost\": 2}.")
+                          "with voices, theme, music) and `script_usd`, about what writing the script will cost. `settings` overrides any setting, "
+                          "e.g. {\"aspect\": \"1:1\", \"max_cost\": 2}.")
     def ezv_roll(type: str = "", format: str = "", mode: str = "", settings: dict | None = None) -> dict:
+        from . import writer
         s = presets.resolve(mode or None, format or None, settings)
-        return {"settings": s, "dice": dice.roll(type or config.load()["type"], s)}
+        return {"settings": s, "dice": dice.roll(type or config.load()["type"], s), "script_usd": writer.script_usd(s)}
 
     @tool(description="Create a video folder with settings and dice, for you to write the plan yourself (then ezv_plan to save it). Free.")
     def ezv_new(slug: str, type: str = "", format: str = "", mode: str = "", settings: dict | None = None) -> dict:

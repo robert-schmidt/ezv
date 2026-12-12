@@ -94,7 +94,8 @@ take), `transition` (cut, fade, slide, zoom, blur, flash, wipe, whip), `fx` (zoo
 of the scene), `credit` (a label chip, e.g. "AI reconstruction"), `lower` (`{"name", "role"}` lower-third), `sfx` (a sound-effect
 prompt), `ref` (the number of an earlier scene whose still to draw this one after: for a recurring subject that is not a character,
 an animal, a machine, an organ), `sound` (true: keep the AI clip's own generated audio under the voice), `direction` (free notes for humans;
-ignored by the pipeline), `secs` (hold the picture at least this long).
+ignored by the pipeline), `secs` (hold the picture at least this long), `redo` (a number: raise it to have this scene's picture, and
+the clip made from it, made once more from the same words; the earlier one stays in the cache).
 
 ### Shots and cameras (pictures only: cards, stats and charts take neither)
 - `shot`, the framing: `wide, medium, close-up, extreme close-up, two-shot, over-the-shoulder, aerial, top-down`.

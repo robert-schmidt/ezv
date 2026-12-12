@@ -1,6 +1,6 @@
 {
   "name": "ezv",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "MCP server and skill for ezv, an AI video director: one line in, a finished video out (Shorts, TikTok, Reels, YouTube long-form, square and 4:5 feeds; explainers, documentaries, podcasts, interviews, tutorials, stories, ads). Three modes (low, medium, high) with a hard budget per video; every model through OpenRouter. Starts the command `ezv`, installed with `uv tool install git+https://github.com/robert-schmidt/ezv` (or pipx); run `ezv init` once for the OpenRouter key.",
   "author": { "name": "Robert Schmidt" },
   "homepage": "https://github.com/robert-schmidt/ezv",

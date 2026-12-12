@@ -13,7 +13,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ezv-app-e2e-'));
 const shots = process.env.EZV_APP_SHOTS || path.join(tmp, 'shots');
 fs.mkdirSync(shots, { recursive: true });
 fs.mkdirSync(path.join(tmp, 'data'));
-fs.cpSync(video, path.join(tmp, 'videos', 'octopus'), { recursive: true });  // a copy: the original is never touched
+fs.cpSync(video, path.join(tmp, 'videos', 'octopus'), { recursive: true, preserveTimestamps: true });  // a copy, as old as the original, which is never touched
 fs.rmSync(path.join(tmp, 'videos', 'octopus', 'job.json'), { force: true });
 fs.mkdirSync(path.join(tmp, 'videos', 'draft'));  // a second video with a script and nothing made yet: the state after "Write the script"
 for (const f of ['plan.json', 'script.md']) fs.copyFileSync(path.join(video, f), path.join(tmp, 'videos', 'draft', f));

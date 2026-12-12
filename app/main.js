@@ -13,7 +13,7 @@ const ABOUT = require('./about.json');
 if (process.env.EZV_APP_DATA) app.setPath('userData', process.env.EZV_APP_DATA);  // tests keep their own settings
 
 const WIN = process.platform === 'win32';
-const TOOLS = new Set(['ezv_doctor', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop']);
+const TOOLS = new Set(['ezv_doctor', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop', 'ezv_revise', 'ezv_undo', 'ezv_post']);
 const SLUG = /^[A-Za-z0-9][\w.-]*$/;  // a folder name in the videos folder, never a path
 const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
   '.srt': 'text/plain; charset=utf-8', '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
@@ -22,6 +22,7 @@ const INSTALL = 'ezv-video @ https://github.com/robert-schmidt/ezv/archive/refs/
 
 let win, ezv, cli, PATH = process.env.PATH || '';
 let update = { state: 'off' }, updater = null;  // off: a development copy, which does not update itself
+const asked = [];  // tests only: every question the app put to the person, answered yes unless asked.refuse is set
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -200,8 +201,9 @@ const handlers = {
     if (what === 'install' && update.state === 'ready') updater.quitAndInstall(true, true);  // quietly, and the app comes back
     return update;
   },
-  // money is about to be spent without another question: say how much, once
+  // before money is spent or something is installed: what, how much, and a way to say no
   async confirm(message, detail, button) {
+    if (process.env.EZV_APP_DRIVE && !app.isPackaged) { asked.push({ message: String(message), detail: String(detail), button: String(button) }); return !asked.refuse; }
     const r = await dialog.showMessageBox(win, { type: 'question', buttons: [String(button), 'Cancel'], defaultId: 0, cancelId: 1, message: String(message), detail: String(detail) });
     return r.response === 0;
   },
@@ -263,7 +265,7 @@ app.whenReady().then(async () => {
     console.log(ui && (!s.cli || Array.isArray(list)) ? 'app ok' : 'app FAILED');
     app.exit(ui ? 0 : 1);
   }
-  if (process.env.EZV_APP_DRIVE && !app.isPackaged) require(process.env.EZV_APP_DRIVE)(win, app);
+  if (process.env.EZV_APP_DRIVE && !app.isPackaged) require(process.env.EZV_APP_DRIVE)(win, app, asked);
 });
 
 app.on('window-all-closed', () => app.quit());

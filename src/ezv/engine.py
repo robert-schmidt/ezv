@@ -237,13 +237,17 @@ def char_path(d, plan, cid):
     return d / "img" / f"char_{cid}_{h(c.get('look', ''), style(plan))}.png"
 
 
+def again(s) -> list:  # 'redo': a number to raise when a picture should be made once more from the same words
+    return [f"redo {s['redo']}"] if s.get("redo") else []
+
+
 def img_path(d, plan, s):
     if s.get("file"):
         return d / s["file"]
     refs = [char_path(d, plan, c).name for c in cast_of(s) if c in characters(plan)]
     r = ref_of(plan, s)
     key = lambda *more: d / "img" / f"{h(s.get('prompt', ''), style(plan), S(plan)['aspect'], S(plan)['image_model'], *refs, *more)}.jpg"
-    tail = [img_path(d, plan, r).name] if r else []
+    tail = ([img_path(d, plan, r).name] if r else []) + again(s)
     f = key(*([s["shot"]] if s.get("shot") else []), *([place_path(d, plan, s["place"]).name, blocking(plan, s)] if place_of(plan, s) else []), *tail)
     old = key(*tail)  # a still from before the framing was part of the key stays in use (and so does the clip paid for from it)
     return old if old.exists() and not f.exists() else f
@@ -253,7 +257,7 @@ def clip_path(d, plan, s):
     vm, vr = S(plan)["video_model"], S(plan)["video_res"]
     cam = s.get("camera", "")
     if s["show"] == "t2v":
-        more = ([s["shot"]] if s.get("shot") else []) + ([place_of(plan, s).get("look", "")] if place_of(plan, s) else [])
+        more = ([s["shot"]] if s.get("shot") else []) + ([place_of(plan, s).get("look", "")] if place_of(plan, s) else []) + again(s)
         return d / "clips" / f"t2v_{h(s['prompt'], s.get('action', ''), cam, style(plan), vm, vr, S(plan)['aspect'], *more)}.mp4"
     if s["show"] == "talk":
         return d / "clips" / f"talk_{h(img_path(d, plan, s).name, s['say'], S(plan)['talk_model'], *voice_of(plan, s))}.mp4"

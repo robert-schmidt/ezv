@@ -418,3 +418,17 @@ def test_a_change_asked_for_in_words_touches_only_what_it_names(home, monkeypatc
     assert mcp_server.status("r")["error"].startswith("the change broke")
     names = {t.name for t in asyncio.run(mcp_server.build().list_tools())}
     assert {"ezv_revise", "ezv_undo"} <= names
+
+
+def test_a_picture_can_be_made_again_and_a_script_has_a_price_before_it_is_written(home, monkeypatch):
+    d, plan = writer.new("p", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "say": "One two.", "prompt": "a jar"}, {"show": "t2v", "say": "Three.", "prompt": "a bee"}]}
+    still, clip = engine.img_path(d, plan, plan["scenes"][0]), engine.clip_path(d, plan, plan["scenes"][1])
+    plan["scenes"][0]["redo"] = plan["scenes"][1]["redo"] = 1
+    assert engine.img_path(d, plan, plan["scenes"][0]) != still and engine.clip_path(d, plan, plan["scenes"][1]) != clip
+    del plan["scenes"][0]["redo"]
+    assert engine.img_path(d, plan, plan["scenes"][0]) == still and engine.check(d, plan, online=False)  # no 'redo', the same picture as ever
+    st = plan["settings"]
+    monkeypatch.setattr(api, "catalog", lambda kind: [{"id": st["llm"], "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}}])
+    cheap = writer.script_usd(st | {"edit": False, "research": False})
+    assert 0.002 < cheap < 0.01 and writer.script_usd(st | {"edit": True, "research": True}) > 2 * cheap
