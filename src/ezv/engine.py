@@ -240,10 +240,12 @@ def img_path(d, plan, s):
     if s.get("file"):
         return d / s["file"]
     refs = [char_path(d, plan, c).name for c in cast_of(s) if c in characters(plan)]
-    r = ref_of(plan, s)  # new fields join the key only where a plan uses them, so older videos keep their stills
-    more = ([s["shot"]] if s.get("shot") else []) + ([place_path(d, plan, s["place"]).name, place_of(plan, s).get("blocking", "")] if place_of(plan, s) else []) \
-        + ([img_path(d, plan, r).name] if r else [])
-    return d / "img" / f"{h(s.get('prompt', ''), style(plan), S(plan)['aspect'], S(plan)['image_model'], *refs, *more)}.jpg"
+    r = ref_of(plan, s)
+    key = lambda *more: d / "img" / f"{h(s.get('prompt', ''), style(plan), S(plan)['aspect'], S(plan)['image_model'], *refs, *more)}.jpg"
+    tail = [img_path(d, plan, r).name] if r else []
+    f = key(*([s["shot"]] if s.get("shot") else []), *([place_path(d, plan, s["place"]).name, place_of(plan, s).get("blocking", "")] if place_of(plan, s) else []), *tail)
+    old = key(*tail)  # a still from before the framing was part of the key stays in use (and so does the clip paid for from it)
+    return old if old.exists() and not f.exists() else f
 
 
 def clip_path(d, plan, s):
@@ -407,7 +409,8 @@ def estimate(plan) -> dict:
     chars = sum(len(s.get("say", "")) for s in sc) + sum(len(c.get("say", "")) for c in plan.get("shorts", []))
     out = {"images": (pic + len(characters(plan)) + len(places(plan))) * img_usd, "clips": clips, "lipsync": talk,
            "voice": chars * api.tts_usd_char(st["tts_model"]) + 0.01 * len(takes(plan)),
-           "sfx": 0.02 * sum(1 for s in sc if s.get("sfx")) if st.get("sfx") else 0, "thumbs": 0.1 * min(st.get("thumbs", 0), len(plan.get("thumbnails", [])))}
+           "sfx": 0.02 * sum(1 for s in sc if s.get("sfx")) if st.get("sfx") else 0,
+           "thumbs": img_usd * sum(isinstance(t, str) for t in (plan.get("thumbnails") or [])[:st.get("thumbs", 0)])}
     out["total"] = round(sum(out.values()), 2)
     return {k: round(v, 2) for k, v in out.items()}
 
@@ -495,6 +498,9 @@ def check(d, plan, online=True) -> bool:
     for n, c in enumerate(plan.get("cutdowns") or [], 1):
         if not (isinstance(c, dict) and c.get("scenes") and all(isinstance(i, int) and 0 <= i < len(sc) for i in c["scenes"])):
             errs.append(f"cutdown {n}: 'scenes' must list scene numbers 0-{len(sc) - 1}")
+    for n, t in enumerate(plan.get("thumbnails") or [], 1):
+        if not isinstance(t, str) and not (isinstance(t, dict) and isinstance(t.get("scene"), int) and 0 <= t["scene"] < len(sc) and sc[t["scene"]].get("show") in DRAWN):
+            errs.append(f"thumbnail {n}: a prompt, or {{\"scene\": the number of a scene with a still (image, video, talk), \"text\": 2-4 words}}")
     for k in ("title", "description", "style", "outro"):  # text fields the render prints as-is
         if plan.get(k) is not None and not isinstance(plan[k], str):
             errs.append(f"'{k}' must be a string (a scene goes in 'scenes')")
@@ -1124,7 +1130,16 @@ def thumbs(d, plan):
         full = out / f"thumb{i + 1}.full.jpg"
         gen(d, plan, plan["thumbnails"][i] + " YouTube thumbnail, bold, high contrast, readable at small size.", full, aspect="16:9", vf="scale=1920:1080")
         ff("-i", full, "-vf", "scale=1280:720", "-q:v", "2", out / f"thumb{i + 1}.jpg")
-    pmap(one, range(n))
+    pmap(one, [i for i in range(n) if isinstance(plan["thumbnails"][i], str)])
+    for i in range(n):  # {"scene", "text"}: built here from that scene's still and the video's own type, no model
+        t = plan["thumbnails"][i]
+        if isinstance(t, dict):
+            pf = d / "thumb.json"
+            pf.write_text(json.dumps({"img": str(img_path(d, plan, plan["scenes"][t["scene"]]).relative_to(d)), "text": str(t.get("text", "")),
+                                      "theme": (plan.get("dice") or {}).get("theme") or {}}))
+            subprocess.run(["npx", "remotion", "still", "src/index.tsx", "Thumb", str(out / f"thumb{i + 1}.jpg"), f"--props={pf}", f"--public-dir={d}",
+                            "--image-format=jpeg", "--jpeg-quality=92", "--log=error"], cwd=remotion_dir(), check=True)
+            pf.unlink()
     print(f"thumbs ✓ {n}")
 
 

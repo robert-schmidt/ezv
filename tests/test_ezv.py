@@ -221,3 +221,37 @@ def test_a_bad_still_is_drawn_again_before_its_clip(home, monkeypatch):
     engine.gate(d, plan, plan["scenes"])  # the image scene costs nothing to show: only the one that becomes a clip is looked at
     engine.gate(d, plan, plan["scenes"])
     assert (len(looks), len(draws), img.read_bytes()) == (1, 1, b"second") and json.loads(img.with_suffix(".qa.json").read_text()) == ["six fingers"]
+
+
+def test_old_stills_are_kept_and_thumbnails_can_be_free(home, capsys):
+    d, plan = writer.new("o", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "say": "One two.", "prompt": "a jar", "camera": "close-up"}]}
+    old = engine.img_path(d, plan, plan["scenes"][0])  # as it was keyed before 'shot' existed
+    engine.norm(plan)
+    assert engine.img_path(d, plan, plan["scenes"][0]) != old
+    api.save(old, b"paid for")
+    assert engine.img_path(d, plan, plan["scenes"][0]) == old  # a still already made stays in use, and the clip made from it
+    plan["thumbnails"] = [{"scene": 0, "text": "A jar"}, "a prompt for a generated one"]
+    assert engine.check(d, plan, online=False) and engine.estimate(plan | {"settings": plan["settings"] | {"thumbs": 2}})["thumbs"] == 0.03
+    plan["thumbnails"] = [{"scene": 4}]
+    assert not engine.check(d, plan, online=False) and "thumbnail 1" in capsys.readouterr().out
+
+
+def test_writer_outline_patch_and_editor(home, monkeypatch):
+    d, plan = writer.new("w", "explainer", "short", "low", {"edit": True}, idea="honey", seed=1)
+    full = {"logic": {"question": "q", "answer": "a"}, "beats": [{"point": "p0"}, {"point": "p1", "link": "because"}], "title": "T", "style": "s",
+            "scenes": [{"show": "image", "say": "One two three.", "prompt": "a jar", "camera": "close-up", "beat": 0},
+                       {"show": "image", "say": "Four five six.", "prompt": "a comb", "beat": 7}]}
+    answers = [full, {"scenes": {"1": dict(full["scenes"][1], beat=1)}},  # the repair: only the scene that failed the check
+               {"problems": ["scene 0: says nothing new"], "scenes": {"0": dict(full["scenes"][0], say="Honey never spoils.")}}]  # the editor
+    asked = []
+    monkeypatch.setattr(api, "chat", lambda d, model, messages, *a, **k: asked.append(messages[-1]["content"]) or json.dumps(answers[len(asked) - 1]))
+    assert writer.write(d, plan, "honey")
+    saved = json.loads((d / "plan.json").read_text())
+    assert saved["scenes"][1]["beat"] == 1 and saved["scenes"][0]["say"] == "Honey never spoils." and saved["scenes"][0]["shot"] == "close-up"
+    assert "logic, beats, title" in asked[0] and "RESEARCH: none" in asked[0] and "Return ONLY what changes" in asked[1] and "THE CHECKER" in asked[2]
+    assert saved["review"] == ["scene 0: says nothing new"] and "## Argument" in (d / "script.md").read_text()
+    answers[:] = [full | {"scenes": [dict(full["scenes"][0]), dict(full["scenes"][1], beat=1)]}, {"problems": ["x"], "scenes": {"0": {"show": "nope"}}}]
+    asked.clear()
+    assert writer.write(d, plan, "honey")  # an editor's fix that breaks the check is dropped: the writer's plan stands
+    assert json.loads((d / "plan.json").read_text())["scenes"][0]["show"] == "image"

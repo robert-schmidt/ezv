@@ -244,8 +244,26 @@ const Video = ({scenes, words, music, total, theme, captions, fx, endCard, water
   );
 };
 
+// A thumbnail built from a scene's still: the picture, darkened towards the left, and 2-4 words in the video's display type.
+const Thumb = ({img, text, theme}: {img: string; text: string; theme?: Partial<Theme>}) => {
+  const th = {...DEFAULT, ...theme} as Theme, words = text.trim().split(/\s+/);
+  return (
+    <AbsoluteFill style={{background: th.bg}}>
+      {img && <Img src={staticFile(img)} style={{...fill, filter: 'contrast(1.08) saturate(1.15)'}} />}
+      <AbsoluteFill style={{background: `linear-gradient(90deg, ${th.bg}F2, ${th.bg}B3 42%, transparent 72%)`}} />
+      <div style={{position: 'absolute', left: 56, top: 0, bottom: 0, width: '64%', display: 'flex', alignItems: 'center', ...font(th.display),
+        fontSize: Math.min(200, 60 + 1400 / Math.max(6, text.length)), lineHeight: 0.98, textTransform: 'uppercase', WebkitTextStroke: `12px ${th.bg}`, paintOrder: 'stroke fill'}}>
+        <div>{words.map((w, k) => <span key={k} style={{color: k === words.length - 1 ? th.accent : th.text}}>{w} </span>)}</div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 registerRoot(() => (
-  <Composition id="Video" component={Video} width={1920} height={1080} fps={30} durationInFrames={300}
-    defaultProps={{width: 1920, height: 1080, fps: 30, total: 300, scenes: [], words: [], music: null, captions: 'karaoke', fx: true} as Props}
-    calculateMetadata={({props}) => ({durationInFrames: Math.max(1, props.total), width: props.width, height: props.height, fps: props.fps})} />
+  <>
+    <Composition id="Video" component={Video} width={1920} height={1080} fps={30} durationInFrames={300}
+      defaultProps={{width: 1920, height: 1080, fps: 30, total: 300, scenes: [], words: [], music: null, captions: 'karaoke', fx: true} as Props}
+      calculateMetadata={({props}) => ({durationInFrames: Math.max(1, props.total), width: props.width, height: props.height, fps: props.fps})} />
+    <Composition id="Thumb" component={Thumb} width={1280} height={720} fps={30} durationInFrames={1} defaultProps={{img: '', text: ''}} />
+  </>
 ));
