@@ -238,11 +238,12 @@ realistic AI visuals where the platform asks (YouTube's "altered or synthetic co
 ## Costs
 
 `ezv check <slug>` estimates a plan before anything is paid. Every paid call is checked against the video's `max_cost`
-first and logged to `cost.log`. Test runs while building ezv (OpenRouter prices, November 2026):
+first and logged to `cost.log`. Test runs while building ezv (OpenRouter prices, November and December 2026):
 
 | Video | Mode | Length | Cost |
 |---|---|---|---|
-| explainer short, written from one line | low | 36 s | $0.37 |
+| explainer short, written from one line (December: 480p clips bought short, flash voice) | low | 38 s | $0.18 |
+| explainer short, written from one line (November: 720p clips, v3 voice) | low | 36 s | $0.37 |
 | documentary 16:9, 2 CC footage clips found automatically | low | 46 s | $0.28 |
 | two-host podcast short, 2 consistent characters, lip-sync | low + lipsync | 16 s | $0.61 |
 | explainer short with web research, 1 Wan 3.0 clip, 2 CC clips | medium | 29 s | $0.80 |

@@ -14,9 +14,11 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
 2. **Shape.** Pick the type, format and mode from the request (`ezv_options`). Ask only when it changes the result: the
    budget for medium/high, or who the characters are. Modes: low (cents, drafts), medium (default, ~$1-4 a short), high (up to $15).
    Any setting can be overridden: `settings: {"aspect": "1:1", "length": 20, "max_cost": 2, "voice": "lily"}`.
-3. **Script.** Quick: `ezv_make(idea=…)` does everything. Careful: `ezv_script(idea=…)`, read `script.md`, tell the user the
-   idea and the cost estimate (`ezv_check`), fix what is weak with `ezv_plan`, then `ezv_run`. Writing the plan yourself:
-   `ezv_guide` first, then `ezv_new` + `ezv_plan`.
+3. **Script.** Quick: `ezv_make(idea=…)` does everything. Careful: `ezv_script(idea=…)`, read `script.md` (the argument
+   first: the question, the answer and the beats; then the scenes), tell the user the idea and the cost estimate
+   (`ezv_check`), fix what is weak with `ezv_plan`, then `ezv_run`. Writing the plan yourself: `ezv_guide` first, then
+   `ezv_new` + `ezv_plan`: `logic` and `beats` before any scene, recurring locations in `places`, and the guide's editor's
+   read before you run.
 4. **Review before spending on clips.** `ezv_run(stages=["voice","images"])`, look at `out/stills.jpg`, then the rest.
 5. **Follow** with `ezv_status(slug, wait_seconds=…)`; jobs run in the background. Report the video path, length, spend and
    anything the log flagged (`!` lines).

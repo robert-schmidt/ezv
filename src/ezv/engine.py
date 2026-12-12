@@ -553,7 +553,7 @@ def check(d, plan, online=True) -> bool:
 
 def frame_lint(plan) -> list:
     """Continuity of the frames (warnings): a style that asks for words, a place with people and no seating plan, a place opened on a
-    close-up, three scenes in a row framed the same."""
+    close-up, a two-person framing with one person in the cast, three scenes in a row framed the same."""
     out, sc = [], plan["scenes"]
     if m := TEXTY.search(style(plan)):
         out.append(f"the style asks for words in the picture ('{m[0]}'): every still is told 'no text', so the model garbles them")
@@ -565,6 +565,9 @@ def frame_lint(plan) -> list:
                        "they will swap sides between shots")
         if len(mine) > 1 and mine[0][1].get("shot") in ("close-up", "extreme close-up"):
             out.append(f"scene {mine[0][0]}: place '{pid}' opens on a {mine[0][1]['shot']}: show it wide first, so the viewer knows where the close-ups are")
+    for i, s in enumerate(sc):  # found by the editor pass on a real podcast plan: the second person's look was left to chance
+        if s.get("shot") in ("two-shot", "over-the-shoulder") and len(characters(plan)) > 1 and len(cast_of(s)) < 2 and s.get("show") in DRAWN:
+            out.append(f"scene {i}: '{s['shot']}' shows two people: list both in 'cast', or the second one's look is made up")
     key = lambda s: (s["shot"], s.get("place"), tuple(cast_of(s))) if s.get("shot") and s.get("show") in PIC else None
     for i in range(2, len(sc)):
         if key(sc[i]) and key(sc[i]) == key(sc[i - 1]) == key(sc[i - 2]) and not (i > 2 and key(sc[i - 3]) == key(sc[i])):

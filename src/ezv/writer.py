@@ -24,7 +24,8 @@ EDITOR = """You are the script editor. Read this plan as a viewer who knows noth
 5. Truth: every number, date and name is in the research below, or it is cut or softened.
 6. The checker's warnings below: fix what they name.
 Rewrite only the scenes that need it (and 'logic' or 'beats' if the outline itself is wrong); every scene keeps its number.
-Return ONLY JSON: {"problems": ["one per item: the scene and what was wrong"], "set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole corrected scene}}; {"problems": []} if the plan is sound."""
+Return ONLY JSON: {"problems": ["one short line per change: the scene, what was wrong, what you did"], "set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole corrected scene}}; {"problems": []} if the plan is sound.
+List nothing that was fine, and nothing you did not change: every scene named in 'problems' is in 'scenes'."""
 
 
 def slugify(text: str) -> str:

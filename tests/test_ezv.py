@@ -167,6 +167,9 @@ def test_shot_place_and_beats(home, capsys):
     assert "no 'blocking'" in out and "no 'beats'" not in out
     plan["places"]["studio"]["blocking"] = "A frame-left facing right, B frame-right facing left"
     assert "frame-left" not in engine.image_prompt(plan, sc[0]) and "frame-left" in engine.image_prompt(plan, sc[0] | {"cast": ["a", "b"]})  # only when both are in it
+    sc[1]["shot"] = "over-the-shoulder"
+    assert any("scene 1: 'over-the-shoulder' shows two people" in w for w in engine.frame_lint(plan))
+    sc[1]["shot"] = "close-up"
     plan["beats"].append({"point": "So it keeps for millennia", "link": "therefore"})
     sc[3]["beat"] = 5
     assert not engine.check(d, plan, online=False)
