@@ -6,6 +6,7 @@
 <img src="https://img.shields.io/badge/MCP-server-8A2BE2" alt="MCP server">
 <img src="https://img.shields.io/badge/models-OpenRouter-orange" alt="OpenRouter">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+<a href="https://github.com/robert-schmidt/ezv/tags"><img src="https://img.shields.io/github/v/tag/robert-schmidt/ezv?label=version&color=ffb547" alt="version"></a>
 </p>
 
 # ezv
@@ -17,19 +18,46 @@ Windsurf** or a plain terminal. Every model goes through [OpenRouter](https://op
 
 ```bash
 ezv make "why octopuses have three hearts" --format short --mode low
-# → ezv-videos/why-octopuses-have-three-hearts/out/video.mp4  (36 s, 720x1280, $0.37)
+# → ezv-videos/why-octopuses-have-three-hearts/out/video.mp4  (38 s, 720x1280, $0.18, 2 min 17 s)
 ```
 
 - **Any format:** YouTube Shorts, TikTok, Reels (9:16), YouTube long-form with chapters and thumbnails (16:9), square and 4:5 feed videos.
 - **Any type:** explainer, documentary, podcast, interview, tutorial, story, ad, news, listicle, comedy, or your own template.
 - **Different every time:** each video rolls its own structure, angle, look, cast, palette, fonts, caption style and music from the type's pools.
-- **Consistent characters:** a reference portrait per character conditions every later image and clip, with a fixed voice and a lower-third.
+- **A script that argues:** the writer outlines first (the question, each step and why it follows, the answer), every scene has to serve a step, and an editor reads it before anything is paid for.
+- **Consistent characters and places:** one reference picture per character and per location conditions every later image and clip, with a fixed voice and a lower-third.
 - **Real footage, legally:** Commons, Internet Archive, Creative Commons YouTube and Openverse, with licence rules enforced and credits written for you.
 - **Budget-safe:** a cost estimate before anything is paid, a hard cap per video, a cost log, and a cache, so an edit only pays for what changed.
 
+## Made with ezv
+
+<table>
+<tr>
+<td align="center" width="33%"><a href="docs/examples/lighthouse.mp4"><img src="docs/examples/lighthouse.webp" width="240" alt="The Cat Who Kept the Light: a watercolour story of a lighthouse keeper and her cat"></a></td>
+<td align="center" width="33%"><a href="docs/examples/octopus.mp4"><img src="docs/examples/octopus.webp" width="240" alt="Why an Octopus's Biggest Heart Stops When It Swims: an anatomical explainer"></a></td>
+<td align="center" width="33%"><a href="docs/examples/octopus-v0.1.mp4"><img src="docs/examples/octopus-v0.1.webp" width="240" alt="The same octopus idea as made by ezv 0.1"></a></td>
+</tr>
+<tr>
+<td valign="top"><b>The Cat Who Kept the Light</b><br>A story with two characters in one room, two AI clips and one lip-synced line. Low mode, 36 s, $0.39.<br><a href="docs/examples/lighthouse.mp4">Watch with sound</a>, <a href="docs/examples/lighthouse.md">screenplay</a>, <a href="docs/examples/lighthouse.plan.json">plan.json</a></td>
+<td valign="top"><b>Why an Octopus's Biggest Heart Stops When It Swims</b><br>An explainer from the one command above, nothing touched. Low mode, 38 s, $0.18.<br><a href="docs/examples/octopus.mp4">Watch with sound</a>, <a href="docs/examples/octopus.md">screenplay</a>, <a href="docs/examples/octopus.plan.json">plan.json</a></td>
+<td valign="top"><b>The same line, on ezv 0.1</b><br>For comparison: label text baked into the pictures and a chart whose numbers nobody checked. 47 s, $0.46.<br><a href="docs/examples/octopus-v0.1.mp4">Watch with sound</a></td>
+</tr>
+</table>
+
+The previews are silent loops; the links play the full videos. The story started as
+`ezv script "A lighthouse keeper and her stubborn cat ride out a storm, and it is the cat who saves the lamp" -t story -m low`;
+two lines of its plan were then changed by hand (one still became a clip, one line was lip-synced) before `ezv run`.
+
+What changed between the two octopus videos: the second is written from an outline, so it says *why* an octopus needs three
+hearts before it says how; pictures are told to carry no words; and with research off the writer stays away from numbers it
+cannot source. It also costs 60% less, because clips are the bill and fewer, smaller seconds of them are bought.
+
+Pictures, voices and clips are AI-generated and the music is composed by ezv. The real footage in the octopus videos is
+from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://youtu.be/FFWeiiCTlA8) on YouTube, CC BY.
+
 ## Contents
 
-[Install](#install) · [Use it from your AI tool](#use-it-from-your-ai-tool) · [Modes, formats, types](#modes-formats-types) ·
+[Examples](#made-with-ezv) · [Install](#install) · [Use it from your AI tool](#use-it-from-your-ai-tool) · [Modes, formats, types](#modes-formats-types) ·
 [Settings](#every-setting) · [Commands](#commands) · [How a video is made](#how-a-video-is-made) · [The plan](#the-plan) ·
 [Footage and licences](#footage-and-licences) · [Costs](#costs) · [Configuration](#configuration) ·
 [Troubleshooting](#troubleshooting) · [Development](#development)
@@ -167,12 +195,24 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 
 ## How a video is made
 
+```mermaid
+flowchart LR
+  idea(["one line"]) --> dice["dice<br>the type's template"]
+  subgraph write ["Write · cents"]
+    dice --> research["web research"] --> outline["outline<br>question, beats, answer"] --> plan["plan.json<br>script.md"] --> check{"check<br>lints, cost"} --> editor["editor's read"]
+  end
+  subgraph make ["Make · paid once, then cached"]
+    editor --> voice["voice takes"] --> stills["stills<br>characters, places"] --> look{"a look at<br>each still"} --> clips["AI clips<br>lip-sync"]
+    editor --> footage["licensed<br>footage"]
+  end
+  subgraph cut ["Edit · on your machine, free"]
+    clips --> render["Remotion render"]
+    footage --> render
+    music["music, sound cues"] --> render --> out(["video.mp4<br>captions, thumbnails"])
+  end
 ```
-idea ─► dice (template) ─► research (web) ─► outline, then plan.json + script.md ─► check (lint + cost estimate) ─► editor's read
-     ─► sources (licensed footage/photos) ─► voice (one take per speaker, cut per scene on word timings)
-     ─► images (stills + character and place sheets) ─► a look at each still about to move ─► clips (image-to-video, text-to-video, lip-sync)
-     ─► music (yours or composed) ─► sfx ─► thumbs ─► render (Remotion) ─► loudness -14 LUFS ─► cut-downs
-```
+
+<p align="center"><img src="docs/timeline.jpg" alt="The timeline of one 36-second video: nine scenes, of which two AI clips and one lip-synced line are paid by the second; the stills are moved by the edit at no cost" width="100%"></p>
 
 - **Script:** the writer outlines first (`logic`: the question and its answer; `beats`: each step and how it follows from the
   one before), and every scene names the beat it shows; the check holds it to that. In medium and high an editor then reads
@@ -182,9 +222,12 @@ idea ─► dice (template) ─► research (web) ─► outline, then plan.json
   `pron`, stress in `*word*`.
 - **Pictures:** a still per scene; scenes marked to move become image-to-video clips from that still, or text-to-video.
   Each recurring character and place is drawn once and passed with every scene it is in, so faces, rooms and light hold.
-  Talk scenes are lip-synced to the character's own voice track (HeyGen Avatar 6).
+  Talk scenes are lip-synced to the character's own voice track (HeyGen Avatar 6, the Turbo version in low and medium).
 - **Clip seconds are the bill:** a clip a little shorter than its scene is slowed to fit instead of buying another second,
   and a still is looked at before it is paid to move.
+
+<p align="center"><img src="docs/storyboard.jpg" alt="One reference picture for each character and for the place, and five scenes drawn from them: the same woman, cat and lamp room in every one" width="100%"></p>
+
 - **Edit:** camera moves on stills (push-in, pan, crane, crash-zoom, handheld…), transitions picked by scene type,
   karaoke/punch/typewriter captions, animated charts (bar, line, donut), count-up stats, chapter tags, lower-thirds, credit
   chips on real footage, music ducked under speech.
@@ -248,7 +291,7 @@ first and logged to `cost.log`. Test runs while building ezv (OpenRouter prices,
 | two-host podcast short, 2 consistent characters, lip-sync | low + lipsync | 16 s | $0.61 |
 | explainer short with web research, 1 Wan 3.0 clip, 2 CC clips | medium | 29 s | $0.80 |
 
-Where the money goes: AI clips ($0.03-0.10 a second), lip-sync (~$0.10 a second), web research (~$0.20 with a
+Where the money goes: AI clips ($0.02-0.10 a second), lip-sync ($0.05-0.10 a second), web research (~$0.20 with a
 frontier model). Stills ($0.01-0.04), voice (~$0.02 a short) and the writer (cents) are small.
 
 ## Configuration

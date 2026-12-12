@@ -1,0 +1,301 @@
+{
+ "slug": "a-lighthouse-keeper-and-her-stubborn",
+ "idea": "A lighthouse keeper and her stubborn cat ride out a storm, and it is the cat who saves the lamp",
+ "type": "story",
+ "settings": {
+  "mode": "low",
+  "format": "short",
+  "aspect": "9:16",
+  "length": 30,
+  "captions": "karaoke",
+  "chapters": false,
+  "fps": 30,
+  "tts_model": "elevenlabs/eleven-flash-v2.5",
+  "voice": null,
+  "music": "auto",
+  "fx": true,
+  "footage": "auto",
+  "language": "English",
+  "stretch": 1.25,
+  "gate": true,
+  "res": 720,
+  "max_cost": 0.6,
+  "moving": 0.25,
+  "image_model": "black-forest-labs/flux-3-image-klein",
+  "image_res": "1K",
+  "llm": "deepseek/deepseek-v4.1-flash",
+  "research": false,
+  "edit": true,
+  "talk": "lipsync",
+  "sfx": false,
+  "polish": 0,
+  "thumbs": 1,
+  "video_res": "480p",
+  "video_model": "x-ai/grok-imagine-video-1.5-lite",
+  "talk_model": "heygen/heygen-avatar-6-turbo"
+ },
+ "dice": {
+  "type": "story",
+  "structure": "the twist ending",
+  "seconds": 30,
+  "scenes": 9,
+  "moving": 0.16,
+  "kinds": {
+   "video": 4,
+   "image": 2,
+   "talk": 2,
+   "t2v": 1,
+   "card": 1
+  },
+  "speakers": 2,
+  "characters": 1,
+  "cast": [
+   {
+    "id": "narrator",
+    "voice": "bella",
+    "about": "female, American, soft",
+    "delivery": "playful"
+   },
+   {
+    "id": "speaker1",
+    "voice": "brian",
+    "about": "male, American, deep narrator",
+    "delivery": "intimate, close to the mic"
+   }
+  ],
+  "hand": {
+   "angle": [
+    "a secret is found",
+    "the surprising cause",
+    "the detail everyone skips"
+   ],
+   "look": [
+    "clean modern 3D render, soft studio light",
+    "cinematic photoreal, anamorphic lens, teal and orange grade",
+    "dreamy watercolour storybook"
+   ],
+   "hook": [
+    "a startling fact",
+    "a question the viewer can't answer"
+   ]
+  },
+  "ending": "callback to the opening",
+  "cameras": [
+   "tracking",
+   "orbit",
+   "push-in",
+   "crane-up",
+   "pull-out",
+   "pan-right"
+  ],
+  "fx": [],
+  "captions": "karaoke",
+  "music": {
+   "instrument": "harpsichord",
+   "mode": "minor",
+   "beats": 3,
+   "bpm": 72,
+   "detune": 0,
+   "room": "small room"
+  },
+  "theme": {
+   "bg": "#14100C",
+   "text": "#F3ECDD",
+   "accent": "#D9A93D",
+   "hi": "#9BE31D",
+   "display": "PlayfairDisplay",
+   "body": "Inter",
+   "caps": true,
+   "size": 82,
+   "enter": "zoom",
+   "stroke": false,
+   "tilt": 0.7
+  },
+  "guide": "Story: give every character a fixed look in 'characters' and reuse it ('cast'). Mix narration (speaker 'narrator') with dialogue lines (speaker = character id). Show, don't tell: each scene's 'action' describes what moves and the 'camera' how we see it. Plant the twist early.",
+  "rules": [
+   "Original script: a real angle, not a summary.",
+   "Never depict or voice a real, identifiable person.",
+   "No real brand logos in generated images."
+  ]
+ },
+ "title": "The Cat Who Kept the Light",
+ "description": "A storm, a broken arm, and a cat who had spent her whole life being told off for the exact thing that saved the ship. A short watercolour fable, invented from end to end. Animated with AI.",
+ "tags": [
+  "lighthouse",
+  "cat",
+  "storm",
+  "short story",
+  "fable",
+  "watercolour animation",
+  "AI short"
+ ],
+ "style": "dreamy watercolour storybook, hand-painted washes, soft paper grain, muted sea-green and slate with warm lamp gold, gentle ink outlines",
+ "characters": {
+  "maren": {
+   "name": "Maren",
+   "role": "lighthouse keeper",
+   "look": "woman in her sixties, grey hair wound in a tight coil, weathered lined face, heavy navy wool sweater with a leather cuff on the left wrist, oilskin trousers, canvas apron",
+   "voice": "brian",
+   "delivery": "intimate, close to the mic"
+  },
+  "peg": {
+   "name": "Peg",
+   "role": "the keeper's cat",
+   "look": "a big grey tabby cat with a white bib and a torn left ear"
+  }
+ },
+ "scenes": [
+  {
+   "beat": 0,
+   "show": "t2v",
+   "say": "What keeps a lighthouse burning through a storm?",
+   "prompt": "a huge black wave slamming into a stone lighthouse on a rock at night, spray bursting high over the glass, one gold beam cutting through the rain",
+   "action": "spray bursts over the lamp room glass and the beam sweeps across the rain",
+   "shot": "wide",
+   "camera": "crane-up",
+   "sfx": "deep storm wind and a wave smashing against rock",
+   "transition": "fade"
+  },
+  {
+   "beat": 0,
+   "show": "image",
+   "speaker": "maren",
+   "cast": [
+    "maren"
+   ],
+   "place": "lampRoom",
+   "shot": "medium",
+   "say": "Me. I wind the chain. The brake holds the lamp still.",
+   "prompt": "Maren at the brass clockwork, both hands on the winding chain, lamp gold on her face, rain streaming down the glass behind her",
+   "camera": "push-in"
+  },
+  {
+   "beat": 1,
+   "show": "video",
+   "place": "lampRoom",
+   "shot": "close-up",
+   "say": "And every hour, Maren's cat Peg knocked that brake loose.",
+   "prompt": "a big grey tabby with a white bib and a torn left ear batting a small brass lever on the clockwork with one paw, warm lamp light on salt-streaked glass behind",
+   "camera": "push-in",
+   "action": "the cat's paw taps the small brass lever",
+   "cast": [
+    "peg"
+   ],
+   "secs": 5.2
+  },
+  {
+   "beat": 2,
+   "show": "image",
+   "cast": [
+    "maren"
+   ],
+   "place": "lampRoom",
+   "shot": "medium",
+   "say": "But the storm took the door, and broke Maren's right arm.",
+   "prompt": "Maren braced against the iron rail of the lamp room as the storm door bursts inward, wind and spray across the floor, her right arm held stiff against her chest, wet grey hair pulled loose",
+   "camera": "handheld",
+   "transition": "flash"
+  },
+  {
+   "beat": 2,
+   "show": "talk",
+   "speaker": "maren",
+   "cast": [
+    "maren"
+   ],
+   "place": "lampRoom",
+   "shot": "close-up",
+   "say": "I can't wind it.",
+   "prompt": "Maren slumped against the clockwork housing, one useless hand in her lap, staring at the still chain, the lamp guttering low",
+   "camera": "static"
+  },
+  {
+   "beat": 2,
+   "show": "image",
+   "shot": "aerial",
+   "say": "The beam stopped turning. Out there, a ship.",
+   "prompt": "seen from high above, the lighthouse standing dark and unlit on its rock, black sea all around, the small lights of a ship far off in the rain",
+   "camera": "pull-out",
+   "transition": "fade"
+  },
+  {
+   "beat": 3,
+   "show": "image",
+   "shot": "wide",
+   "say": "By dawn the beam was still sweeping, and the ship was past the rocks.",
+   "prompt": "grey-pink dawn over a calm sea, the lighthouse beam sweeping across the water, the small lights of a ship far out beyond the rocks, gulls rising, the rain easing",
+   "camera": "pan-right"
+  },
+  {
+   "beat": 4,
+   "show": "image",
+   "ref": 2,
+   "place": "lampRoom",
+   "shot": "close-up",
+   "say": "Peg had knocked the brake loose all night, the thing Maren always scolded her for.",
+   "prompt": "a big grey tabby with a white bib and a torn left ear asleep curled on the warm brass housing, one paw still resting on the brake lever, Maren's bandaged right forearm in a navy wool sleeve on the rail beside her, blue dawn through the glass",
+   "camera": "push-in",
+   "cast": [
+    "peg"
+   ]
+  },
+  {
+   "beat": 5,
+   "show": "card",
+   "say": "What keeps a lighthouse burning through a storm? Ask Peg.",
+   "text": "Ask Peg.",
+   "kicker": "the cat who kept the light",
+   "secs": 4,
+   "transition": "fade"
+  }
+ ],
+ "logic": {
+  "question": "What actually keeps a lighthouse burning through a storm?",
+  "answer": "Not the keeper's hands alone: while her arm was broken, the cat's lifelong, scolded habit of knocking the brake lever loose kept the lamp turning all night."
+ },
+ "beats": [
+  {
+   "point": "A lighthouse beam turns on a clockwork that has to be wound every hour, and the keeper is the one who winds it."
+  },
+  {
+   "point": "Her cat Peg knocks the brake lever loose almost every hour, and gets scolded for it.",
+   "link": "but"
+  },
+  {
+   "point": "So when the storm bursts the door and breaks the keeper's arm, the beam stops turning and a ship is left out in the dark.",
+   "link": "therefore"
+  },
+  {
+   "point": "At dawn, the beam is still sweeping, and the ship has gone safely past.",
+   "link": "but"
+  },
+  {
+   "point": "Peg, doing the one thing she was always scolded for, had kept the brake loose and the lamp turning all night.",
+   "link": "therefore"
+  },
+  {
+   "point": "So the answer to what keeps a lighthouse burning is an animal nobody thanks.",
+   "link": "therefore"
+  }
+ ],
+ "narrator": {
+  "voice": "bella",
+  "delivery": "playful"
+ },
+ "places": {
+  "lampRoom": {
+   "look": "round lamp room at the top of a stone lighthouse: curved glass panes held in iron ribs, a brass clockwork drum with a weighted chain, the oil lamp on its pedestal, a spiral iron stair through the floor hatch, storm shutters, salt and rain on the glass",
+   "blocking": "the lamp and its clockwork sit centre-frame; Maren works to the left of it; Peg the cat walks the brass rail along the right"
+  }
+ },
+ "pron": {},
+ "thumbnails": [
+  {
+   "scene": 7,
+   "text": "Ask the cat"
+  }
+ ],
+ "cutdowns": [],
+ "outro": "Peg is still knocking it loose.",
+ "review": []
+}
