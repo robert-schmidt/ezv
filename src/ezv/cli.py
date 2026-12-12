@@ -84,7 +84,7 @@ def main(argv=None):
     p.add_argument("--version", action="version", version=f"ezv {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
     x = sub.add_parser("init", help="first-time setup: OpenRouter key and defaults")
-    x.add_argument("--key", help="OpenRouter API key (else asked, hidden, or $OPENROUTER_API_KEY)")
+    x.add_argument("--key", help="OpenRouter API key; '-' reads it from stdin (else asked, hidden, or $OPENROUTER_API_KEY)")
     x.add_argument("--mode"), x.add_argument("--format"), x.add_argument("--type"), x.add_argument("--workdir")
     x.add_argument("--deny", help="comma-separated model id prefixes never to use, e.g. google/")
     sub.add_parser("setup", help="install the renderer (Remotion, one time)")

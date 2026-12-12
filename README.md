@@ -99,7 +99,7 @@ Then ask in plain words:
 > *Find public-domain footage of the Apollo 11 launch.*
 
 The server's tools are `ezv_doctor`, `ezv_options`, `ezv_guide`, `ezv_roll`, `ezv_new`, `ezv_plan`, `ezv_check`, `ezv_script`,
-`ezv_make`, `ezv_run`, `ezv_status`, `ezv_list`, `ezv_find` and `ezv_scout`. Long work runs as a background job that the
+`ezv_make`, `ezv_run`, `ezv_status`, `ezv_stop`, `ezv_list`, `ezv_find` and `ezv_scout`. Long work runs as a background job that the
 agent follows with `ezv_status`, so no tool call hits a client timeout. The server never asks for or returns your key.
 
 ## Modes, formats, types

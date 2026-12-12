@@ -34,6 +34,8 @@ def ensure_remotion(install=True) -> Path:
 def init(key=None, mode=None, fmt=None, typ=None, workdir=None, deny=None, interactive=None):
     cfg = config.load()
     interactive = sys.stdin.isatty() if interactive is None else interactive
+    if key == "-":  # from stdin: a command line is readable by every process of the user
+        key = sys.stdin.readline().strip() or None
     if not key and interactive and not config.api_key():
         print("ezv uses OpenRouter for every model (one key, pay as you go): https://openrouter.ai/keys")
         key = getpass.getpass("OpenRouter API key (input hidden; Enter to use $OPENROUTER_API_KEY later): ").strip() or None

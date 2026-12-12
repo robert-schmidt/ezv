@@ -272,3 +272,31 @@ def test_an_answer_cut_off_mid_thought_is_asked_again_at_low_effort(home, monkey
     calls = []
     monkeypatch.setattr(api, "chat", lambda d, model, messages, *a, **k: calls.append((k["effort"], k["max_tokens"], len(messages))) or ("" if len(calls) == 1 else '{"a": 1}'))
     assert writer.ask(d, plan, [{"role": "user", "content": "q"}]) == {"a": 1} and calls == [("high", 32000, 1), ("low", 16000, 1)]
+
+
+def test_a_job_can_be_stopped_and_the_key_comes_in_on_stdin(home, monkeypatch, capsys):
+    import io, subprocess, sys
+    from ezv import mcp_server, setup
+    d = config.video_dir("v")
+    d.mkdir(parents=True)
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    mcp_server.JOBS[p.pid] = p
+    (d / "job.json").write_text(json.dumps({"pid": p.pid}))
+    assert mcp_server.status("v")["running"]
+    st = mcp_server.stop("v")
+    assert not st["running"] and st["error"] == "stopped" and p.poll() is not None
+    assert mcp_server.stop("v")["error"] == "stopped"  # a second stop is not an error
+
+    engine.status(d, stage="check", error=None)  # a job that died without recording why: the log's last line is the error
+    (d / "log.txt").write_text("=== ezv run v\nNo OpenRouter API key: run `ezv init`\n\n")
+    assert mcp_server.status("v")["error"].startswith("No OpenRouter API key")
+    engine.status(d, stage="done")
+    (d / "plan.json").write_text(json.dumps({"idea": "x", "settings": {}}))  # the writer got as far as the settings
+    assert mcp_server.status("v")["error"].startswith("No OpenRouter API key")
+    (d / "plan.json").write_text(json.dumps({"idea": "x", "settings": {}, "scenes": [{"show": "card", "text": "x"}]}))
+    assert mcp_server.status("v")["error"] is None
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("sk-test-123\n"))
+    setup.init(key="-", interactive=False)
+    assert config.load()["openrouter_api_key"] == "sk-test-123"
+    assert "sk-test" not in capsys.readouterr().out
