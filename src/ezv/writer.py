@@ -127,10 +127,13 @@ def parse_json(text) -> dict:
 
 
 def ask(d, plan, messages, what="script"):
-    st, json_mode = plan["settings"], True
+    """One JSON answer from the writer model. A model that thinks first can spend its whole allowance thinking and answer nothing
+    (paid for all the same), so its effort is set (settings.effort) and an answer that does not parse is asked for again at low effort."""
+    st, json_mode, effort = plan["settings"], True, plan["settings"].get("effort")
     for attempt in range(3):
         try:
-            text = api.chat(d, st["llm"], messages, st["max_cost"], est=0.06, json_mode=json_mode, what=what, max_tokens=16000)
+            text = api.chat(d, st["llm"], messages, st["max_cost"], est=0.06, json_mode=json_mode, what=what,
+                            max_tokens=32000 if effort == "high" else 16000, effort=effort)
         except RuntimeError as e:
             if "HTTP 400" not in str(e) or not json_mode:
                 raise
@@ -141,8 +144,11 @@ def ask(d, plan, messages, what="script"):
         except ValueError as e:
             if attempt == 2:
                 raise SystemExit(f"the writer ({st['llm']}) returned invalid JSON twice: {e}. Try --llm with another model.")
-            messages = messages + [{"role": "assistant", "content": text[:20000]},
-                                   {"role": "user", "content": f"That was not valid JSON ({e}). Return the complete plan again as one valid JSON object."}]
+            print(f"  the {what} answer was not valid JSON ({str(e)[:60]}; {len(text)} characters): asking again")
+            effort = "low"
+            if text.strip():  # an empty answer was cut off mid-thought: the same question again; anything else is shown its mistake
+                messages = messages + [{"role": "assistant", "content": text[:20000]},
+                                       {"role": "user", "content": f"That was not valid JSON ({e}). Return your answer again, complete, as one valid JSON object."}]
 
 
 def patch(plan, body):

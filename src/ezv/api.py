@@ -156,8 +156,10 @@ def video_job(d: Path, body: dict, f: Path, est: float, cap=None) -> dict:
     return u
 
 
-def chat(d: Path | None, model_id: str, messages: list, cap=None, est=0.05, web=False, json_mode=False, what="llm", max_tokens=None) -> str:
-    body = {"model": model_id, "messages": messages}
+def chat(d: Path | None, model_id: str, messages: list, cap=None, est=0.05, web=False, json_mode=False, what="llm", max_tokens=None, effort=None) -> str:
+    """effort: how much a model that thinks before answering may think (low, medium, high). Left to itself it can spend all of
+    max_tokens thinking and answer nothing, which is paid for all the same."""
+    body = {"model": model_id, "messages": messages} | ({"reasoning": {"effort": effort}} if effort else {})
     if web:
         body["plugins"] = [{"id": "web", "max_results": 6}]
     if json_mode:
@@ -170,4 +172,6 @@ def chat(d: Path | None, model_id: str, messages: list, cap=None, est=0.05, web=
     if d is not None:
         log_cost(d, f"{what} {model_id}", (r.get("usage") or {}).get("cost", est))
     msg = r["choices"][0]["message"]
+    if r["choices"][0].get("finish_reason") == "length":  # a model that thinks before it answers can spend the whole allowance thinking
+        print(f"  ! {what}: {model_id} ran out of tokens ({max_tokens}) before it finished its answer")
     return msg.get("content") or ""

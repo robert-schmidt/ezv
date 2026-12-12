@@ -134,7 +134,7 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `video_model` / `video_res` | OpenRouter video model for image-to-video and text-to-video; 480p, 720p, 1080p |
 | `talk` / `talk_model` | `lipsync` (an AI clip of the character speaking) or `still` (their portrait, animated); the lip-sync model |
 | `tts_model` / `voice` | text-to-speech model; narrator voice (`ezv options voices`) |
-| `llm` / `research` | the model that researches and writes; web research on or off |
+| `llm` / `effort` / `research` | the model that researches and writes; how hard it thinks first (low, medium, high); web research on or off |
 | `edit` | an editor reads the script before anything is made (the argument, continuity, picture against line) and rewrites only the scenes that fail |
 | `gate` | each still is looked at before it is paid to move; a bad one is drawn again, once |
 | `stretch` | how far an AI clip may be slowed to cover its scene, so fewer seconds are bought: 1.1 (up to 10%), 1.25 in low mode (in-between frames made locally), 1 = never |
