@@ -396,24 +396,42 @@ def stretch(plan, s=None) -> float:
     return 1.0 if s and s.get("sound") else max(1.0, float(S(plan).get("stretch") or 1))
 
 
-def estimate(plan) -> dict:
-    """$ by kind, before anything is spent (actuals land in cost.log)."""
-    st, sc = S(plan), plan["scenes"]
+def estimate(plan, d=None) -> dict:
+    """$ by kind, before anything is spent (actuals land in cost.log). With the video's folder d, only what is not made yet:
+    after an edit that is the price of the edit, because everything left alone is in the cache."""
+    st, sc, root = S(plan), plan["scenes"], d or Path(".")
+    need = (lambda f: True) if d is None else (lambda f: not f.exists())
     vm = api.model("video", st["video_model"])
     usd_s = api.video_usd_s(vm, st["video_res"]) or 0.12
     talk_s = api.video_usd_s(api.model("video", st["talk_model"]), "1080p") or 0.1
     least = min([x for x in (vm.get("supported_durations") or [5]) if x > 0] or [5])
-    pic = len({img_path(Path("."), plan, s).name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo")})
+    pic = {f.name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo") and need(f := img_path(root, plan, s))}
+    sets = [p for p in places(plan) if any(s.get("place") == p and s.get("show") in DRAWN + ("t2v",) for s in sc) and need(place_path(root, plan, p))]
+    faces = [c for c in characters(plan) if need(char_path(root, plan, c))]
     img_usd = still_usd(st["image_model"])
-    clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v"))
-    talk = sum(max(2, est_secs(plan, s)) * talk_s for s in sc if is_lipsync(plan, s))
-    chars = sum(len(s.get("say", "")) for s in sc) + sum(len(c.get("say", "")) for c in plan.get("shorts", []))
-    out = {"images": (pic + len(characters(plan)) + len(places(plan))) * img_usd, "clips": clips, "lipsync": talk,
-           "voice": chars * api.tts_usd_char(st["tts_model"]) + 0.01 * len(takes(plan)),
-           "sfx": 0.02 * sum(1 for s in sc if s.get("sfx")) if st.get("sfx") else 0,
-           "thumbs": img_usd * sum(isinstance(t, str) for t in (plan.get("thumbnails") or [])[:st.get("thumbs", 0)])}
-    out["total"] = round(sum(out.values()), 2)
-    return {k: round(v, 2) for k, v in out.items()}
+    clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v") and need(clip_path(root, plan, s)))
+    talk = sum(max(2, est_secs(plan, s)) * talk_s for s in sc if is_lipsync(plan, s) and need(clip_path(root, plan, s)))
+    said = [t for t in takes(plan) if need(root / "audio" / f"{take_id(plan, t)}.mp3")]  # a take is paid for whole: one changed line reads its paragraph again
+    cues = {s["sfx"] for s in sc if s.get("sfx") and need(root / "sfx" / f"{h(s['sfx'])}.mp3")} if st.get("sfx") else ()
+    out = {"images": (len(pic) + len(faces) + len(sets)) * img_usd, "clips": clips, "lipsync": talk,
+           "voice": sum(len(s["say"]) for t in said for s in t) * api.tts_usd_char(st["tts_model"]) + 0.01 * len(said),
+           "sfx": 0.02 * len(cues),
+           "thumbs": img_usd * sum(isinstance(t, str) and need(root / "out" / f"thumb{i + 1}.full.jpg") for i, t in enumerate((plan.get("thumbnails") or [])[:st.get("thumbs", 0)]))}
+    out["total"] = sum(out.values())
+    return {k: round(v, 4) for k, v in out.items()}
+
+
+def scenes(d, plan) -> list:
+    """Scene by scene, what is made (paths inside the video folder) and what a run would still make: what an editor shows beside each
+    scene, and how it says what an edit will cost before it is paid for."""
+    rel = lambda f: str(f.relative_to(d)) if f and f.exists() and f.is_relative_to(d) else None
+    out = []
+    for i, s in enumerate(plan["scenes"]):
+        still = img_path(d, plan, s) if s.get("show") in DRAWN else None
+        clip = clip_path(d, plan, s) if s.get("show") in ("video", "t2v") or is_lipsync(plan, s) else None
+        made = {"voice": audio_path(d, plan, s) if voiced(plan, s) else None, "picture": None if s.get("file") or s.get("photo") else still, "clip": clip}
+        out.append({"n": i, "still": rel(still), "clip": rel(clip), "todo": [k for k, f in made.items() if f and not f.exists()]})
+    return out
 
 
 def check(d, plan, online=True) -> bool:
@@ -525,22 +543,25 @@ def check(d, plan, online=True) -> bool:
         if hits or re.search(rf"\b{pat}", meta, re.I):
             warns.append(f"cliché '{pat}'" + (f" in scene {', '.join(map(str, hits))}" if hits else " in the title/description"))
     warns += speech_lint(plan) + (frame_lint(plan) if not errs else [])
-    est = estimate(plan)
+    est, left, spent = estimate(plan), estimate(plan, d), api.spent(d)
+    kinds = lambda e: ", ".join(f"{k} ${v:.2f}" for k, v in e.items() if k != "total" and v)
     print(f"{plan.get('title', '?')}  [{st['format']} {st['aspect']} {st['res']}p · {st['mode']}]")
     print(f"  {len(sc)} scenes · ~{secs:.0f} s · moving {moving:.0%} (aim {st['moving']:.0%}) · avg {avg:.1f} s/scene · "
           f"{len(takes(plan))} voice takes · {len(characters(plan))} characters")
-    print(f"  est. cost ${est['total']:.2f} (" + ", ".join(f"{k} ${v:.2f}" for k, v in est.items() if k != "total" and v) + f") · budget ${st['max_cost']:.2f}"
-          f" · spent so far ${api.spent(d):.2f}")
-    if est["total"] > st["max_cost"]:
-        errs.append(f"estimated ${est['total']:.2f} > max_cost ${st['max_cost']:.2f}: turn some video/t2v/talk scenes into images, shorten, or raise --max-cost")
+    print(f"  est. cost ${est['total']:.2f} ({kinds(est)}) · budget ${st['max_cost']:.2f} · spent so far ${spent:.2f}")
+    if left["total"] < est["total"]:  # some of it is made: what a run costs from here
+        print(f"  left to pay ${left['total']:.2f}" + (f" ({kinds(left)})" if kinds(left) else "") + ": the rest is already made and is not paid for again")
+    if spent + left["total"] > st["max_cost"] + 0.005:
+        errs.append(f"${left['total']:.2f} to pay" + (f" on top of ${spent:.2f} spent" if spent >= 0.005 else "") + f" > max_cost ${st['max_cost']:.2f}: "
+                    "turn some video/t2v/talk scenes into images, shorten, or raise --max-cost")
     if online:
         try:
-            left, cap = api.balance()
-            print(f"  OpenRouter balance ${left:.2f}" + (f" · key cap ${cap:.2f} left" if cap is not None else ""))
-            if left < est["total"]:
-                errs.append(f"OpenRouter balance ${left:.2f} < est. cost: top up at openrouter.ai/settings/credits")
-            if est.get("lipsync") and left < 15:  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
-                warns.append(f"lip-sync: OpenRouter reserves a worst-case amount per avatar job and may refuse it at ${left:.2f} credit "
+            credit, cap = api.balance()
+            print(f"  OpenRouter balance ${credit:.2f}" + (f" · key cap ${cap:.2f} left" if cap is not None else ""))
+            if credit < left["total"]:
+                errs.append(f"OpenRouter balance ${credit:.2f} < est. cost: top up at openrouter.ai/settings/credits")
+            if left.get("lipsync") and credit < 15:  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
+                warns.append(f"lip-sync: OpenRouter reserves a worst-case amount per avatar job and may refuse it at ${credit:.2f} credit "
                              "(those lines then play as animated portraits); ~$15+ credit avoids it")
         except Exception as e:
             print(f"  ! couldn't read the OpenRouter balance: {str(e)[:120]}")

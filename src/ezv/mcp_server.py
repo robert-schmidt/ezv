@@ -185,11 +185,19 @@ def build() -> MCPServer:
         ok, report = _captured(lambda: engine.check(d, engine.load(d), online=False))
         return {"saved": str(f), "ok": bool(ok), "check": report}
 
-    @tool(description="Validate a plan and estimate its cost against its budget and the OpenRouter balance (free). Fix every ✗ before ezv_run.")
-    def ezv_check(slug: str) -> dict:
+    @tool(description="Validate a plan and estimate its cost against its budget and the OpenRouter balance (free). Fix every ✗ before ezv_run. "
+                          "`estimate` is the whole video, `left` what a run would still pay for ($ by kind; what is already made is not paid "
+                          "again), `scenes` what is made and still to make for each scene. online=false skips the balance.")
+    def ezv_check(slug: str, online: bool = True) -> dict:
         d = config.video_dir(slug)
-        ok, report = _captured(lambda: engine.check(d, engine.load(d)))
-        return {"ok": bool(ok), "report": report}
+        plan = engine.load(d)
+        ok, report = _captured(lambda: engine.check(d, plan, online=online))
+        out = {"ok": bool(ok), "report": report, "spent": round(engine.api.spent(d), 4), "budget": plan["settings"]["max_cost"]}
+        try:
+            out |= {"estimate": engine.estimate(plan), "left": engine.estimate(plan, d), "scenes": engine.scenes(d, plan)}
+        except (KeyError, TypeError, AttributeError):  # a plan too broken to price: the report says what is wrong with it
+            pass
+        return out
 
     @tool(description="Write the script from a one-line idea: web research (medium/high), then plan.json + script.md (the screenplay: dialogue, "
                           "on-screen text, camera moves and directions). Costs cents. Runs in the background; waits up to wait_seconds.")

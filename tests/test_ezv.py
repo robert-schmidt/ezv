@@ -337,3 +337,27 @@ def test_the_key_and_the_attribution_go_to_openrouter_only(home, monkeypatch):
     assert ours["authorization"] == "Bearer sk-or-v1-test" and ours["x-openrouter-title"] == "ezv" and ours["x-openrouter-categories"] == "video-gen"
     assert ours["http-referer"].endswith("/ezv")
     assert not {"authorization", "http-referer", "x-openrouter-title"} & set(theirs)
+
+
+def test_an_edit_is_priced_and_the_rest_is_not(home, capsys):
+    d, plan = writer.new("e", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "say": "One two three.", "prompt": "a jar", "chapter": "A"},
+                                                     {"show": "image", "say": "Four five six.", "prompt": "a comb", "chapter": "B"}]}
+    whole = engine.estimate(plan)
+    assert engine.estimate(plan, d) == whole and [s["todo"] for s in engine.scenes(d, plan)] == [["voice", "picture"]] * 2
+    for s in plan["scenes"]:  # the video is made: every still and voice take is in the cache
+        api.save(engine.img_path(d, plan, s), b"jpg"), api.save(engine.audio_path(d, plan, s), b"wav")
+    for t in engine.takes(plan):
+        api.save(d / "audio" / f"{engine.take_id(plan, t)}.mp3", b"mp3")
+    assert engine.estimate(plan, d)["total"] == 0 and engine.estimate(plan) == whole
+    made = engine.scenes(d, plan)
+    assert made[0]["still"].startswith("img/") and not made[0]["todo"] and not made[1]["todo"]
+    plan["scenes"][1]["say"] = "Four five seven."  # one line changes: its take is read again, its picture stays
+    left = engine.estimate(plan, d)
+    assert 0 < left["voice"] == left["total"] < whole["voice"] and [s["todo"] for s in engine.scenes(d, plan)] == [[], ["voice"]]
+    plan["scenes"][0]["prompt"] = "a bigger jar"
+    assert engine.estimate(plan, d)["images"] == engine.still_usd(plan["settings"]["image_model"]) and engine.scenes(d, plan)[0]["todo"] == ["picture"]
+    api.log_cost(d, "made", plan["settings"]["max_cost"] - 0.01)  # the budget counts what was spent: an edit that no longer fits is refused before it starts
+    assert not engine.check(d, plan, online=False)
+    out = capsys.readouterr().out
+    assert "left to pay $" in out and "on top of $" in out
