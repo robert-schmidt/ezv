@@ -150,7 +150,9 @@ function renderNew() {
     ${miss.length ? `<div class="notice"><p>Before the first video: ${miss.map(esc).join(' ')}</p><button data-view="settings">Finish setup</button></div>` : ''}
     <form id="idea">
       <textarea name="idea" rows="3" placeholder="One line is enough, but you can use complex prompts too." required ${miss.length ? 'disabled' : 'autofocus'}>${esc(d.idea || '')}</textarea>
+      <ul class="files" id="files"></ul>
       <p class="hint" id="reads">${READS}</p>
+      <input type="file" id="pick" multiple accept="video/*,image/jpeg,image/png,image/webp,.txt,.md" hidden>
       ${o ? `<div class="shape">
         ${pick('type', o.types, 'Kind')}${pick('format', o.formats, 'Shape')}${pick('mode', o.modes, 'Quality')}
         <label>Length, seconds<input name="length" type="number" min="8" max="1200" step="1" value="${esc(d.length || '')}"></label>
@@ -160,6 +162,7 @@ function renderNew() {
       <div class="go">
         <button class="primary" name="go" value="script" title="Ctrl/⌘ Enter" ${miss.length ? 'disabled' : ''}>Write the script</button>
         <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
+        <button type="button" class="quiet" data-act="pick" ${miss.length ? 'disabled' : ''}>Add your videos or pictures</button>
       </div>
       <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
         Making the whole video goes straight through, up to the spending limit.
@@ -167,11 +170,72 @@ function renderNew() {
     </form>
     <p class="ideas">${IDEAS.map((i) => `<button class="quiet" data-idea="${esc(i)}">${esc(i)}</button>`).join('')}</p>
   </div>`;
+  S.draft.files ||= [];
+  renderFiles();
   if (o) shape();
 }
 
+// ---- the person's own videos and pictures, dropped on the new video or picked: each becomes a scene (the CLI's --use)
+const KIND = (f) => (/^video\//.test(f.type) || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name) ? 'video'
+  : /^image\/(jpeg|png|webp)$/.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name) ? 'picture'
+  : f.type.startsWith('text/') || /\.(txt|md|markdown|fountain)$/i.test(f.name) ? 'text' : null);
+const lean = (w, h) => (h > w * 1.1 ? 'tall' : w > h * 1.1 ? 'wide' : 'square');
+const measure = (it) => new Promise((done) => {  // its size and length, read by the window itself for the label
+  const el = document.createElement(it.kind === 'video' ? 'video' : 'img');
+  el.onloadedmetadata = () => done({ w: el.videoWidth, h: el.videoHeight, secs: el.duration });
+  el.onload = () => done({ w: el.naturalWidth, h: el.naturalHeight });
+  el.onerror = () => done({});
+  setTimeout(() => done({}), 4000);
+  el.src = it.url;
+});
+async function take(list, paths) {
+  const refused = [];
+  for (const [i, f] of [...list].entries()) {
+    const kind = KIND(f), box = $('#idea textarea');
+    if (kind === 'text' && f.size <= 200000 && box) {  // a text file is the brief or the script itself
+      box.value = (await f.text()).trim();
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (!kind || kind === 'text') refused.push(f.name);
+    else if (!cli(0, 4)) return toast(`Building on your own videos and pictures needs a newer ezv command line than ${S.app.version || 'this one'}. Update it in Settings.`);
+    else {
+      const path = paths ? paths[i] : ezv.pathOf(f);
+      if (!path || S.draft.files.some((x) => x.path === path)) continue;
+      const it = { name: f.name, path, kind, url: URL.createObjectURL(f) };
+      S.draft.files.push(Object.assign(it, await measure(it)));
+    }
+  }
+  if (refused.length) toast(`${refused.join(', ')}: not something ezv can build on. It takes videos (mp4, mov, webm), pictures (jpg, png, webp) and text files.`);
+  renderFiles();
+  suit();
+}
+function renderFiles() {
+  const box = $('#files');
+  if (!box) return;
+  box.innerHTML = S.draft.files.map((x, i) => `<li>${x.kind === 'video' ? `<video src="${esc(x.url)}#t=0.1" preload="metadata" muted></video>` : `<img src="${esc(x.url)}" alt="">`}
+    <span class="t" title="${esc(x.name)}">${esc(x.name)}</span>
+    <span class="s">${[cap(x.kind), x.secs ? `${Math.round(x.secs)} s` : '', x.w ? lean(x.w, x.h) : ''].filter(Boolean).join(', ')}</span>
+    <button type="button" class="quiet" data-drop="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></li>`).join('');
+  const ta = $('#idea textarea');
+  ta.placeholder = S.draft.files.length ? 'Say what to make from these, and what each one shows.' : 'One line is enough, but you can use complex prompts too.';
+}
+// the shape follows the material, until the person picks a shape themselves: a wide video in a tall frame loses its sides
+function suit() {
+  const f = $('#idea'), m = S.draft.files.find((x) => x.kind === 'video' && x.w) || S.draft.files.find((x) => x.w);
+  S.draft.suited = '';
+  if (m && f?.format && !S.draft.shaped) {
+    const of = (k) => { const a = /^(\d+):(\d+)/.exec(S.options.formats[k] || ''); return a ? lean(+a[1], +a[2]) : ''; };
+    const want = lean(m.w, m.h), first = { wide: 'landscape', square: 'square', tall: 'short' }[want];
+    const to = of(f.format.value) === want ? null : of(first) === want ? first : Object.keys(S.options.formats).find((k) => of(k) === want);
+    if (to) {
+      f.format.value = to;
+      S.draft.suited = ` The shape is now ${cap(to)}, to match your ${m.kind}, which is ${want}; another shape crops it.`;
+    }
+  }
+  shape();
+}
+
 // the chosen kind, shape and quality in the CLI's own words, what "auto" will come to, and how the CLI reads the text typed so far
-const READS = 'A brief or a whole script can be pasted here, or dropped as a text file.';
+const READS = 'Drop your own videos, pictures or a text file here, or paste a whole brief or script.';
 async function shape() {
   const f = $('#idea'), o = S.options, n = shape.n = (shape.n || 0) + 1;
   if (!f?.mode) return;
@@ -180,8 +244,10 @@ async function shape() {
   const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0;
   const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}) }).catch(() => null);
   if (r && $('#idea') === f && n === shape.n) {
-    $('#reads').textContent = r.directed ? `${count} words. This reads as a script or a detailed brief: ezv keeps what it gives as written (lines, scenes, order, directions) and writes only what it leaves open.`
-      : count >= 80 ? `${count} words. A long prompt is read whole, and the directions in it are followed.` : READS;
+    const n = S.draft.files.length;
+    $('#reads').textContent = [n ? `ezv builds the video from ${n === 1 ? 'this: it becomes a scene' : 'these: each becomes a scene'}, free, and a video plays without its own sound. ezv does not look inside ${n === 1 ? 'it' : 'them'}, so say what ${n === 1 ? 'it' : 'each one'} shows.${S.draft.suited || ''}` : '',
+      r.directed ? `${count} words. This reads as a script or a detailed brief: ezv keeps what it gives as written (lines, scenes, order, directions) and writes only what it leaves open.`
+        : count >= 80 ? `${count} words. A long prompt is read whole, and the directions in it are followed.` : n ? '' : READS].filter(Boolean).join(' ');
     f.length.placeholder = r.directed ? 'as written' : `${r.settings.length}`;
     f.max_cost.placeholder = Number(r.settings.max_cost).toFixed(2);
     S.draft.script_usd = r.script_usd;
@@ -203,8 +269,10 @@ async function start(kind) {
     : !(await pay(S.draft.script_usd, 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))) return;
   S.busy = true;
   try {
-    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0 });
+    const files = S.draft.files.map((x) => x.path);
+    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0, ...(files.length ? { files } : {}) });
     S.pending = { slug, idea };
+    S.draft.files.forEach((x) => URL.revokeObjectURL(x.url));
     S.draft = {};
     show('video', slug);
   } finally { S.busy = false; }
@@ -221,7 +289,8 @@ async function refreshVideo(full) {
   const st = await ezv.tool('ezv_status', { slug }).catch((e) => ({ gone: words(e) }));
   if (S.slug !== slug || S.view !== 'video') return;
   if (st.gone) { main.innerHTML = `<div class="thread"><section class="block bad"><h2>This video cannot be opened</h2><p>${esc(st.gone)}</p></section></div>`; return; }
-  const v = S.v = { ...(S.v || {}), st };
+  const v = S.v ||= {};  // one object per open video: two refreshes under way at once must not each hold their own copy
+  v.st = st;
   const outs = st.outputs.map((p) => p.split(/[\\/]/).pop());
   v.video = outs.includes('video.mp4');
   v.stills = outs.includes('stills.jpg');
@@ -256,6 +325,9 @@ function renderVideo() {
     </header>
     ${idea ? `<p class="said${idea.length > 420 || idea.split('\n').length > 6 ? ' clamp' : ''}" id="said">${esc(idea)}</p>` : ''}
     ${idea.length > 420 || idea.split('\n').length > 6 ? '<p class="row more"><button class="quiet" data-act="said">Show all of it</button></p>' : ''}
+    ${plan?.material?.length ? `<p class="mine" aria-label="Your own material">${plan.material.map((m) => (m.kind === 'video'
+      ? `<video src="${esc(media(st.slug, m.file))}#t=0.1" preload="metadata" muted title="${esc(m.file.slice(5))}"></video>`
+      : `<img src="${esc(media(st.slug, m.file))}" alt="" title="${esc(m.file.slice(5))}">`)).join('')}</p>` : ''}
     ${script ? `<section class="block"><h2>The script</h2>
       <div class="page clipped" id="page">${screenplay(script)}</div>
       <p class="row"><button class="quiet" data-act="unclip">Read the whole script</button></p>
@@ -519,6 +591,7 @@ const ACTS = {
     refreshVideo();
   },
   scenes: () => renderScenes(),
+  pick: () => $('#pick').click(),
   said: () => { const open = !$('#said').classList.toggle('clamp'); $('[data-act=said]').textContent = open ? 'Show less' : 'Show all of it'; },
   share: () => ezv.open('share', S.slug),
   closeScenes: () => { $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
@@ -551,6 +624,7 @@ document.addEventListener('click', (e) => {
   else if (d.slug) show('video', d.slug);
   else if (d.link) ezv.open('link', d.link);
   else if (d.fix) fix(d.fix);
+  else if (d.drop) { URL.revokeObjectURL(S.draft.files.splice(+d.drop, 1)[0].url); renderFiles(); suit(); }
   else if (d.copy) {
     const [i, j] = d.copy.split('.');
     ezv.copy(S.v.post.places[i].fields[j][1]).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 2500); });
@@ -586,6 +660,8 @@ document.addEventListener('submit', async (e) => {
 
 document.addEventListener('change', async (e) => {
   const f = e.target.form;
+  if (e.target.id === 'pick') { await take(e.target.files); e.target.value = ''; return; }
+  if (f?.id === 'idea' && e.target.name === 'format') { S.draft.shaped = true; S.draft.suited = ''; }  // their choice now, not the material's
   if (f?.id === 'idea') shape();
   if (f?.id === 'defaults') {
     const r = await ezv.defaults({ mode: f.mode.value, format: f.format.value, type: f.type.value });
@@ -600,15 +676,15 @@ document.addEventListener('input', (e) => {
   if (e.target.name === 'idea') { clearTimeout(shape.t); shape.t = setTimeout(shape, 500); }
 });
 
-// a script or a brief kept in a text file can be dropped on the box
-document.addEventListener('dragover', (e) => { if (e.target.closest?.('#idea textarea')) e.preventDefault(); });
-document.addEventListener('drop', async (e) => {
-  const box = e.target.closest?.('#idea textarea'), f = e.dataTransfer?.files?.[0];
-  if (!box || !f) return;
+// files dropped anywhere on the new video: videos and pictures to build on, or a text file that is the brief or the script
+const over = (on) => $('.start')?.classList.toggle('over', on);
+document.addEventListener('dragover', (e) => { if (e.target.closest?.('.start') && !$('#idea textarea').disabled) { e.preventDefault(); over(true); } });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) over(false); });
+document.addEventListener('drop', (e) => {
+  over(false);
+  if (!e.target.closest?.('.start') || $('#idea textarea').disabled || !e.dataTransfer?.files?.length) return;
   e.preventDefault();
-  if (f.size > 200000 || !(f.type.startsWith('text/') || /\.(txt|md|markdown|fountain)$/i.test(f.name))) return toast('That is not a plain text file. A .txt or .md file up to 200 KB can be dropped here.');
-  box.value = (await f.text()).trim();
-  box.dispatchEvent(new Event('input', { bubbles: true }));
+  take(e.dataTransfer.files);
 });
 
 document.addEventListener('keydown', (e) => {

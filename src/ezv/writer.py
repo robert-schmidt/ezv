@@ -7,6 +7,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -43,6 +44,52 @@ AUTHOR = ("The text above is the author's own script or detailed brief. It wins 
           "music, timing and tone go into the fields the guide has for them. Do not summarise, reorder, pad or improve what it gives. What "
           "it leaves open is yours to write, and only there do the dice apply: if it gives directions but no scenes or lines, write those "
           "to its directions. If it costs more than the budget, make scenes cheaper (stills in place of clips) before you cut a word of it.")
+
+
+MATERIAL = {"video": (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"), "picture": (".jpg", ".jpeg", ".png", ".webp")}
+MINE = ("THE AUTHOR'S OWN MATERIAL, already in the video folder. Use every file, unless the text says otherwise, in the scene whose line speaks "
+        "of what it shows:\n{files}\n"
+        'A video is a scene {{"show": "footage", "file": "<its path>", "start": <seconds into it>}}: it plays without its own sound for as long '
+        "as the scene's line (or `secs`), so do not ask it for longer than it lasts; a long one can serve several scenes, each with its own "
+        '`start`. A picture is a scene {{"show": "image", "file": "<its path>"}} with a `camera` move and no `prompt`. Neither needs a '
+        "`credit`. You cannot see the files: go by their names and by what the text says they show. Do not generate what the material "
+        "already shows; what it does not cover is made as usual.")
+
+
+def look(f: Path) -> dict:
+    """What a file of the author's is: a video and how long, or a picture, and its size in pixels as it is shown (ffprobe)."""
+    kind = next((k for k, ext in MATERIAL.items() if f.suffix.lower() in ext), None)
+    if not kind:
+        raise SystemExit(f"{f.name}: ezv builds on videos ({' '.join(MATERIAL['video'])}) and pictures ({' '.join(MATERIAL['picture'])}); "
+                         "text goes in the idea itself (`@file` reads it from a file)")
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation:format=duration",
+                          "-of", "json", str(f)], capture_output=True, text=True).stdout
+    try:
+        j = json.loads(out)
+        s = j["streams"][0]
+        turned = any(abs(int(x.get("rotation", 0))) in (90, 270) for x in s.get("side_data_list") or [])  # a phone held upright
+        w, h = (s["height"], s["width"]) if turned else (s["width"], s["height"])
+        return {"kind": kind, "w": w, "h": h} | ({"secs": round(float(j["format"]["duration"]), 1)} if kind == "video" else {})
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise SystemExit(f"{f.name}: could not be read as a {kind}")
+
+
+def bring(d, files) -> list:
+    """The author's own videos and pictures (`--use`): copied into the video's folder (mine/), so the plan can name them and the
+    folder stays whole when it is moved. → what each is, for the plan's `material` and the writer's brief"""
+    out = []
+    for src in (Path(f).expanduser() for f in files):
+        if not src.is_file():
+            raise SystemExit(f"no such file: {src}")
+        info, name = look(src), re.sub(r"[^A-Za-z0-9._-]+", "-", src.name).strip("-")
+        for n in range(2, 99):  # two files of one name
+            if not any(m["file"] == f"mine/{name}" for m in out):
+                break
+            name = f"{Path(name).stem.removesuffix(f'-{n - 1}')}-{n}{src.suffix}"
+        (d / "mine").mkdir(exist_ok=True)
+        shutil.copy2(src, d / "mine" / name)
+        out.append({"file": f"mine/{name}"} | info)
+    return out
 
 
 def directed(idea: str) -> bool:
@@ -126,6 +173,10 @@ def brief(plan, idea, research_text) -> str:
         + f". Real footage: {'allowed via query' if st.get('footage') != 'off' else 'off: generate everything'}.",
         *budget_lines(plan),
     ]
+    if plan.get("material"):
+        shape = lambda m: "tall" if m["h"] > m["w"] * 1.1 else "wide" if m["w"] > m["h"] * 1.1 else "square"
+        lines.insert(1, MINE.format(files="\n".join(f"- {m['file']}: {m['kind']}, " + (f"{m['secs']} s, " if m.get("secs") else "")
+                                                     + f"{m['w']}x{m['h']} ({shape(m)})" for m in plan["material"])))
     if dc.get("guide"):
         lines.append(f"TYPE GUIDE: {dc['guide']}")
     if dc.get("rules"):
@@ -312,7 +363,7 @@ def revise(d, plan, request) -> list:
     request, saved, notes = request.strip(), copy.deepcopy(plan), []
     if not request:
         raise SystemExit("say what to change, e.g. ezv revise my-video \"make the opening line shorter\"")
-    view = {k: plan[k] for k in KEYS if plan.get(k)} | {"scenes": {str(i): s for i, s in enumerate(plan["scenes"])}}
+    view = {k: plan[k] for k in (*KEYS, "material") if plan.get(k)} | {"scenes": {str(i): s for i, s in enumerate(plan["scenes"])}}
     msgs = [{"role": "system", "content": GUIDE + "\n\n" + REVISER},
             {"role": "user", "content": "THE CHANGE ASKED FOR:\n" + request[:4000] + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False)}]
     for attempt in range(2):
@@ -369,8 +420,12 @@ def write(d, plan, idea, research_text=""):
     return ok
 
 
-def script(idea, type_name=None, fmt=None, mode=None, overrides=None, slug=None, seed=None, force=False):
+def script(idea, type_name=None, fmt=None, mode=None, overrides=None, slug=None, seed=None, force=False, use=None):
     d, plan = new(slug or slugify(idea), type_name, fmt, mode, overrides, idea, seed, force)
+    if use:
+        plan["material"] = bring(d, use)
+        (d / "plan.json").write_text(json.dumps(plan, indent=1, ensure_ascii=False))
+        print(f"  your material: {', '.join(m['file'] for m in plan['material'])}")
     print(f"{d.name}: {plan['type']} · {plan['settings']['format']} · {plan['settings']['mode']} · {plan['dice']['structure']} · ~{plan['dice']['seconds']} s")
     if directed(idea):
         print("  the idea reads as a script or a detailed brief: what it gives is kept as written")

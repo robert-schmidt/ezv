@@ -16,7 +16,9 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
    budget for medium/high, or who the characters are. Modes: low (cents, drafts), medium (default, ~$1-4 a short), high (up to $15).
    Any setting can be overridden: `settings: {"aspect": "1:1", "length": 20, "max_cost": 2, "voice": "lily"}`.
 3. **Script.** Quick: `ezv_make(idea=…)` does everything. Pass the user's text whole as `idea`, however long: a brief or script
-   they wrote is followed as written (their lines word for word, their scenes in their order), so do not shorten or rephrase it. Careful: `ezv_script(idea=…)`, read `script.md` (the argument
+   they wrote is followed as written (their lines word for word, their scenes in their order), so do not shorten or rephrase it.
+   Their own videos and pictures go in `files` (absolute paths): each becomes a scene, free. ezv does not look inside them, so the
+   idea should say what each one shows; ask the user if it does not. Careful: `ezv_script(idea=…)`, read `script.md` (the argument
    first: the question, the answer and the beats; then the scenes), tell the user the idea and the cost estimate
    (`ezv_check`), fix what is weak with `ezv_plan`, then `ezv_run`. Writing the plan yourself: `ezv_guide` first, then
    `ezv_new` + `ezv_plan`: `logic` and `beats` before any scene, recurring locations in `places`, and the guide's editor's

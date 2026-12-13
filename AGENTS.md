@@ -9,7 +9,8 @@ the same instructions.
   their terminal; never ask for or handle the key.
 - `ezv options` lists modes, formats, types and settings. `ezv guide` is the plan format.
 - Fast: `ezv make "<idea>" -t <type> -f <format> -m <mode> [--length N --max-cost N --set key=value]`. The idea can be a long brief
-  or a finished script (`@file` reads it from a text file): a script is followed as written, not rewritten.
+  or a finished script (`@file` reads it from a text file): a script is followed as written, not rewritten. `--use <file>` (repeatable)
+  builds on the user's own videos and pictures: each becomes a scene, free; say in the idea what each one shows.
 - Careful: `ezv script "<idea>" …` → read `ezv-videos/<slug>/script.md` (the argument first, then the scenes) → edit `plan.json` → `ezv check <slug>` (shows the
   cost estimate: tell the user before medium/high runs) → `ezv run <slug> voice images` → look at `out/stills.jpg` → `ezv run <slug>`.
 - Changing a video that exists: `ezv revise <slug> "<what to change>"` (or edit `plan.json`), then `ezv check <slug>`: `left to pay`

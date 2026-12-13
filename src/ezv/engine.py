@@ -442,6 +442,7 @@ def check(d, plan, online=True) -> bool:
     """Validate the plan; print the mix, length, cost estimate and lint warnings. Errors make it fail."""
     errs, warns, st, sc = [], [], S(plan), plan["scenes"]
     cfg, pl, beats = config.load(), places(plan), plan.get("beats") or []
+    mine = {m.get("file") for m in plan.get("material") or [] if isinstance(m, dict)}  # the author's own files (`--use`)
     unsourced = not st.get("research") and not (d / "research.md").exists()
     if not sc:
         errs.append("plan has no scenes")
@@ -462,7 +463,7 @@ def check(d, plan, online=True) -> bool:
             E("footage needs 'src', 'file' or 'query'")
         if show == "footage" and (s.get("src") or s.get("file")):
             errs += spec_errs(d, f"scene {i}", s.get("src") or s.get("file"), cfg["yt_max_secs"])
-        if show == "footage" and not s.get("credit") and not s.get("query"):
+        if show == "footage" and not s.get("credit") and not s.get("query") and s.get("file") not in mine:  # the author's own needs none
             E("footage needs a 'credit' (who made it, and the licence)")
         sp = s.get("speaker")
         if sp and sp != "narrator" and sp not in characters(plan) and sp not in {c["id"] for c in (plan.get("dice") or {}).get("cast", [])}:
@@ -529,6 +530,7 @@ def check(d, plan, online=True) -> bool:
             errs.append(f"'{k}' must be a string (a scene goes in 'scenes')")
     if st.get("chapters") and sc and not sc[0].get("chapter"):
         warns.append("long video: scene 0 should start a chapter (YouTube needs chapter 0:00)")
+    warns += [f"your file {m} is not in any scene" for m in sorted(mine - {s.get("file") for s in sc})]  # each is there to be seen
     # length, mix, rhythm
     secs = sum(est_secs(plan, s) for s in sc)
     lo, hi = st["length"] * 0.75, st["length"] * 1.3

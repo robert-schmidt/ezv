@@ -517,3 +517,36 @@ def test_a_script_that_is_already_written_is_followed_not_rewritten(home, monkey
     assert plan["settings"]["length"] > 100  # the author's script sets the length, not the dice
     plan["scenes"] = [{"show": "image", "say": None}]
     writer.fit(plan)  # a broken plan is the check's to refuse
+
+
+def test_your_own_videos_and_pictures_become_scenes(home, tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+    from ezv import mcp_server
+    for name in ("harbour trip.MOV", "boat.jpg"):
+        (tmp_path / name).write_bytes(b"x")
+    seen = {".mov": {"streams": [{"width": 1920, "height": 1080, "side_data_list": [{"rotation": -90}]}], "format": {"duration": "12.44"}},
+            ".jpg": {"streams": [{"width": 4032, "height": 3024}], "format": {}}}
+    monkeypatch.setattr(writer.subprocess, "run", lambda cmd, **k: type("R", (), {"stdout": json.dumps(seen[Path(cmd[-1]).suffix.lower()])})())
+    d, plan = writer.new("mine", "explainer", "short", "low", idea="A day at the harbour", seed=1)
+    plan["material"] = writer.bring(d, [tmp_path / "harbour trip.MOV", tmp_path / "boat.jpg", tmp_path / "boat.jpg"])
+    assert plan["material"] == [{"file": "mine/harbour-trip.MOV", "kind": "video", "w": 1080, "h": 1920, "secs": 12.4},  # a phone held upright
+                                {"file": "mine/boat.jpg", "kind": "picture", "w": 4032, "h": 3024}, {"file": "mine/boat-2.jpg", "kind": "picture", "w": 4032, "h": 3024}]
+    assert all((d / m["file"]).is_file() for m in plan["material"])
+    b = writer.brief(plan, "A day at the harbour", "")
+    assert "- mine/harbour-trip.MOV: video, 12.4 s, 1080x1920 (tall)" in b and "- mine/boat.jpg: picture, 4032x3024 (wide)" in b and '"show": "footage"' in b
+    assert "OWN MATERIAL" not in writer.brief(plan | {"material": []}, "A day at the harbour", "")
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "footage", "file": "mine/harbour-trip.MOV", "secs": 4, "beat": 0},
+                                                    {"show": "image", "file": "mine/boat.jpg", "say": "The boat waits.", "beat": 0}]}
+    (d / "plan.json").write_text(json.dumps(plan))
+    monkeypatch.setattr(engine, "probe", lambda f: 12.4)
+    engine.check(d, engine.load(d), online=False)
+    out = capsys.readouterr().out
+    assert "your file mine/boat-2.jpg is not in any scene" in out and "mine/boat.jpg is not" not in out
+    assert "needs a 'credit'" not in out  # what you shot yourself needs nobody's licence
+    assert engine.estimate(engine.load(d)).get("images", 0) == 0  # your own picture is not paid for
+    with pytest.raises(SystemExit, match="builds on videos"):
+        writer.look(tmp_path / "notes.pdf")
+    with pytest.raises(SystemExit, match="no such file"):
+        writer.bring(d, [tmp_path / "gone.mp4"])
+    monkeypatch.setattr(mcp_server.subprocess, "Popen", lambda *a, **k: type("P", (), {"pid": 1})())
+    assert mcp_server._use(["/a/b.mp4", "/c d.jpg"]) == ["--use", "/a/b.mp4", "--use", "/c d.jpg"] and mcp_server._use(None) == []

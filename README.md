@@ -123,6 +123,10 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
 - **Sign in with OpenRouter:** one button in Settings opens OpenRouter in your browser. You sign in there (or make an account),
   choose how much this computer may spend, and come back signed in. It is `ezv login` underneath: OpenRouter makes the key, ezv
   stores it (0600), and the app never sees it or your password. Pasting a key by hand still works.
+- **Your own videos and pictures:** drop them on the new video, or pick them. Each shows as what it is (a video with its length,
+  a picture, tall or wide), the shape follows the first one unless you choose another, and each becomes a scene of the video, for
+  free. A video plays without its own sound, under the narration. ezv does not look inside the files, so say in the text what
+  each one shows. A dropped text file is read as the brief or the script.
 - **Changing a video:** say what to change ("make the opening shorter", "scene 3 at night") or edit the scenes yourself: what
   each says and shows, with its picture beside it. Only what changed is made again; what that costs is shown first, and Undo
   takes the change back for free.
@@ -272,6 +276,11 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 screen:" and the like), ezv follows it instead of writing over it: the lines you gave are spoken word for word, your scenes
 stay in your order, the length is the script's own, and the writer fills in only what you left open (pictures, camera, music).
 `ezv script @my-script.md` reads it from a file.
+
+**Your own material.** `ezv script "A day at the harbour: the clip is the boats leaving, the photo is the lighthouse" --use
+boats.mov --use lighthouse.jpg` copies the files into the video's folder (`mine/`) and tells the writer what they are (a video
+and how long, a picture, tall or wide). Each becomes a scene: a video as footage, without its own sound, a picture as a still
+the camera moves over. They cost nothing to use and need no credit. The writer cannot see them, so say what each one shows.
 
 ## How a video is made
 

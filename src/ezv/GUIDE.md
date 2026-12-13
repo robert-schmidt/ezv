@@ -134,6 +134,9 @@ list it in `cast`.
   labelled "AI illustration".
 - Or name it: `"src": {"yt": "<id>", "from": "1:02", "to": "1:06"}` (standard-licence YouTube: at most 5 s per source, credited),
   `{"url": "<direct file>", "from", "to", "licence": "CC BY 4.0"}`, or a list of these; `"file": "my-clip.mp4"`.
+- The author's own files: `ezv script "…" --use clip.mov --use photo.jpg` copies them into `mine/` and lists them in the plan's
+  `material`. A video is `{"show": "footage", "file": "mine/clip.mov", "start": 3}` (muted; `start` = seconds into it), a picture
+  `{"show": "image", "file": "mine/photo.jpg"}` with a `camera` move. Both are free and need no `credit`.
 - `ezv find "subject"` lists candidates with their licences; `ezv scout <youtube id>` shows every shot so `from`/`to` sit inside one.
 - Never ShareAlike, NonCommercial or NoDerivatives material.
 

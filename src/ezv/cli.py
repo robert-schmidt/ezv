@@ -80,6 +80,9 @@ MCP_SNIPPETS = {
 }
 
 
+USE = "a video or a picture of your own to build the video from: it becomes a scene, free (repeat for more)"
+
+
 def idea_of(s: str) -> str:
     """The idea as typed, or the text of the file after an @: a long brief or a whole script does not fit a command line everywhere
     (Windows stops at 32k characters) and is easier kept in a file."""
@@ -112,10 +115,10 @@ def main(argv=None):
     x.add_argument("--force", action="store_true")
     x = sub.add_parser("script", help="idea → research → plan.json + script.md (LLM)")
     x.add_argument("idea", help="one line, a detailed brief or a finished script; @file reads it from a text file"), x.add_argument("--slug"), shape_args(x)
-    x.add_argument("--force", action="store_true")
+    x.add_argument("--force", action="store_true"), x.add_argument("--use", action="append", metavar="FILE", help=USE)
     x = sub.add_parser("make", help="idea → finished video (script + every stage)")
     x.add_argument("idea", nargs="?", help="as for `script`; @file reads it from a text file"), x.add_argument("--slug"), shape_args(x)
-    x.add_argument("--force", action="store_true")
+    x.add_argument("--force", action="store_true"), x.add_argument("--use", action="append", metavar="FILE", help=USE)
     x.add_argument("--preview", action="store_true", help="stop at a half-resolution preview instead of the final render")
     x = sub.add_parser("run", help=f"run stages of a video: {', '.join(engine.ORDER)}, preview (default: all)")
     x.add_argument("slug"), x.add_argument("stages", nargs="*")
@@ -169,13 +172,13 @@ def main(argv=None):
         print(f"✓ {d / 'plan.json'}: fill in title, style, characters, scenes (ezv guide), then `ezv check {a.slug}`")
     elif a.cmd == "script":
         from . import writer
-        d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force)
+        d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use)
         print(f"next: `ezv run {d.name}`" if ok else f"fix the ✗ lines in {d / 'plan.json'}, then `ezv check {d.name}`")
         sys.exit(0 if ok else 1)
     elif a.cmd == "make":
         from . import writer
         if a.idea:
-            d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force)
+            d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use)
             if not ok:
                 sys.exit(f"the plan needs fixing first: {d / 'plan.json'} (then `ezv run {d.name}`)")
         elif a.slug:

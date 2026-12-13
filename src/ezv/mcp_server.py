@@ -50,6 +50,10 @@ def _idea(slug, idea) -> str:
     return f"@{d / 'idea.txt'}"
 
 
+def _use(files) -> list:
+    return [x for f in files or [] for x in ("--use", str(f))]
+
+
 def _shape(type, format, mode, settings) -> list:
     args = []
     for flag, v in (("--type", type), ("--format", format), ("--mode", mode)):
@@ -246,24 +250,24 @@ def build() -> MCPServer:
         ok, report = _captured(lambda: engine.check(d, engine.load(d), online=False))
         return {"ok": bool(ok), "check": report}
 
-    @tool(description="Write the script from an idea: one line, a detailed brief, or a finished script (followed as written, not rewritten): web research (medium/high), then plan.json + script.md (the screenplay: dialogue, "
+    @tool(description="Write the script from an idea: one line, a detailed brief, or a finished script (followed as written, not rewritten). `files`: paths of the user's own videos and pictures to build it from (each becomes a scene, free). Web research (medium/high), then plan.json + script.md (the screenplay: dialogue, "
                           "on-screen text, camera moves and directions). Costs cents. Runs in the background; waits up to wait_seconds.")
     def ezv_script(idea: str, type: str = "", format: str = "", mode: str = "", settings: dict | None = None, slug: str = "",
-                   wait_seconds: int = 240) -> dict:
+                   wait_seconds: int = 240, files: list | None = None) -> dict:
         from . import writer
         slug = slug or writer.slugify(idea)
-        _spawn(slug, ["script", _idea(slug, idea), "--slug", slug, *_shape(type, format, mode, settings)])
+        _spawn(slug, ["script", _idea(slug, idea), "--slug", slug, *_shape(type, format, mode, settings), *_use(files)])
         return _wait(slug, wait_seconds)
 
     @tool(description="Make a whole video: from an `idea` (script + every stage) or an existing `slug` (every stage). Spends up to the plan's "
                           "max_cost on OpenRouter. preview=true stops at a half-resolution preview. Runs in the background: follow with ezv_status.")
     def ezv_make(idea: str = "", slug: str = "", type: str = "", format: str = "", mode: str = "", settings: dict | None = None,
-                 preview: bool = False, wait_seconds: int = 20) -> dict:
+                 preview: bool = False, wait_seconds: int = 20, files: list | None = None) -> dict:
         from . import writer
         if not (idea or slug):
             raise ToolError("give an idea, or the slug of an existing plan")
         slug = slug or writer.slugify(idea)
-        args = ["make", *([_idea(slug, idea)] if idea else []), "--slug", slug, *_shape(type, format, mode, settings), *(["--preview"] if preview else [])]
+        args = ["make", *([_idea(slug, idea)] if idea else []), "--slug", slug, *_shape(type, format, mode, settings), *(["--preview"] if preview else []), *(_use(files) if idea else [])]
         _spawn(slug, args)
         return _wait(slug, wait_seconds)
 
