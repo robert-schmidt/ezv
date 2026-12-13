@@ -57,6 +57,7 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
+const NEEDS_CLI = [0, 4, 0];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {
@@ -514,8 +515,8 @@ function renderSettings() {
     <h1>Settings</h1>
     <section><h2>What ezv needs</h2>
       <ul class="needs">
-        <li class="${a.cli ? 'ok' : 'miss'}"><b>ezv command line</b><span>${a.cli ? `version ${esc(a.version || '?')}, at ${esc(a.cli)}` : 'does the work; this window is its face'}</span>${
-          a.fixes.cli ? `<button data-fix="cli" class="${a.cli ? 'quiet' : ''}" title="Runs: ${esc(a.fixes.cli)}">${a.cli ? 'Update' : 'Install'}</button>`
+        <li class="${a.cli ? 'ok' : 'miss'}"><b>ezv command line</b><span>${a.cli ? `version ${esc(a.version || '?')}${cli(...NEEDS_CLI) ? '' : `, older than this app expects (${NEEDS_CLI.join('.')}): update it`}, at ${esc(a.cli)}` : 'does the work; this window is its face'}</span>${
+          a.fixes.cli ? `<button data-fix="cli" class="${a.cli && cli(...NEEDS_CLI) ? 'quiet' : ''}" title="Runs: ${esc(a.fixes.cli)}">${a.cli ? 'Update' : 'Install'}</button>`
           : a.fixes.uv ? `<button data-fix="uv" title="Runs: ${esc(a.fixes.uv)}">Install uv first</button>` : ''}</li>
         ${a.cli ? openrouter + NEEDS.map(([keys, name, note, fix]) => row(keys.every((k) => d[k] === 'ok'), name, note, fix, fix === 'renderer' ? '' : fix === 'node' || !a.mac ? fix : 'brew')).join('') : ''}
       </ul>
@@ -597,6 +598,7 @@ const ACTS = {
   closeScenes: () => { $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
   login: async () => {
     if (S.signin) return;
+    if (!can()) return toast(`Signing in with OpenRouter needs a newer ezv command line than ${S.app.version || 'this one'}. Press Update beside “ezv command line” first.`);
     S.signin = true;
     if (S.view === 'settings') renderSettings();
     const r = await ezv.login();

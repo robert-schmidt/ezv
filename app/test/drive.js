@@ -243,6 +243,17 @@ module.exports = async (win, app, asked) => {
     ok(await js(`return !document.querySelector('#said').classList.contains('clamp') && document.querySelector('[data-act=said]').textContent === 'Show less'`), 'and it unfolds');
     await until('the writer to fail again', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 180000);
 
+    // an older command line: the app says so where it matters instead of failing
+    await click('[data-view=settings]');
+    await until('settings', `document.querySelector('.needs')`);
+    const real = await js(`return S.app.version`);
+    await js(`S.app.version = '0.2.3'; renderSettings()`);
+    ok(/older than this app expects \(0\.4\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
+    await click('#signin [data-act=login]');
+    await until('the note about signing in', `/needs a newer ezv command line than 0\\.2\\.3/.test(document.querySelector('#toast').textContent)`);
+    ok(await js(`return !document.querySelector('#signin .live')`), 'and signing in asks for the update instead of failing');
+    await js(`S.app.version = ${JSON.stringify(real)}; renderSettings()`);
+
     // a balance as the CLI reports one (the test key has none), and a new version as the updater reports one
     await click('[data-view=settings]');
     await until('settings again', `document.querySelector('.needs')`);
