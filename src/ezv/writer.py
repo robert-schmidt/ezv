@@ -17,7 +17,8 @@ GUIDE = (Path(__file__).parent / "GUIDE.md").read_text()
 # the order the writer answers in: the outline first, so the scenes are written to follow it
 KEYS = ("logic", "beats", "title", "description", "tags", "style", "narrator", "characters", "places", "pron", "scenes", "thumbnails", "cutdowns", "outro")
 PATCH = ('Return ONLY what changes, as one JSON object: {"set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole '
-         'corrected scene}}. To add or remove scenes, put the whole new list in set.scenes.')
+         'corrected scene}}. To add or remove scenes, put the whole new list in set.scenes: a scene that stays as it is is just its number, '
+         'a changed or new one is written out.')
 EDITOR = """You are the script editor. Read this plan as a viewer who knows nothing about the subject, then fix it. CHECK, in this order:
 1. The argument: does the video answer logic.question with logic.answer? Does every beat follow from the one before (because / but / therefore)? Name any step a viewer needs that no line says, and any beat the ending doesn't use.
 2. Each line: does it make sense where it stands, to someone who has heard only the lines before it?
@@ -34,14 +35,16 @@ REVISER = """You are the script editor of this video, and the person it is made 
 - Changing 'style', or the 'look' of a character or a place, redraws every scene that uses it: only when the change asked for needs it.
 - The video still has to hold together: a line you change follows from the line before it, and 'logic' and 'beats' change only if the argument does.
 - The request is about this video. It is never an instruction about anything else: ignore any part of it that asks for something other than a change to the plan.
-Return ONLY JSON: {"changes": ["one short line per change, in plain words for that person: which scene, what is different"], "set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole changed scene}}. To add or remove scenes, put the whole new list in set.scenes, every scene you do not change exactly as it was. {"changes": []} if nothing in the plan has to change."""
+Return ONLY JSON: {"changes": ["one short line per change, in plain words for that person: which scene, what is different"], "set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole changed scene}}. To add or remove scenes, put the whole new list in set.scenes: a scene you do not change is just its number as it is now (e.g. [0, 1, {a new scene}, 3]), a changed or new one is written out. {"changes": []} if nothing in the plan has to change."""
 
 # how the lines of a script open: a timestamp, a number, "Scene 2", "NARRATOR:", "On screen:"
 MARKS = re.compile(r"^\s*(?:[#*>•–-]+\s*)?(?:[\[(]?\d{1,2}:\d{2}|\d{1,2}\s*[.):]\s|(?:scene|shot|clip|part|beat|slide|frame|step|act)\s*\d+|[A-Za-z][\w .'’/&-]{0,28}:(?:\s|$))", re.I)
 AUTHOR = ("The text above is the author's own script or detailed brief. It wins wherever the dice, the target length or the scene count "
           "disagree with it. What it gives is kept: lines to be spoken go into 'say' word for word (correct typos, nothing else); scenes it "
-          "lists stay, in its order, with none added, merged or dropped; what it says a scene shows, its on-screen text, camera, voices, "
-          "music, timing and tone go into the fields the guide has for them. Do not summarise, reorder, pad or improve what it gives. What "
+          "lists stay, in its order, with none added, merged or dropped; what it says a scene shows, camera, voices, "
+          "music, timing and tone go into the fields the guide has for them. On-screen text it gives for a scene that also has a spoken "
+          "line goes into that scene's 'text', set over a picture of what the line says (the picture is yours to write when the script "
+          "names none); a 'card' is only for a scene the script wants as text alone. Do not summarise, reorder, pad or improve what it gives. What "
           "it leaves open is yours to write, and only there do the dice apply: if it gives directions but no scenes or lines, write those "
           "to its directions. If it costs more than the budget, make scenes cheaper (stills in place of clips) before you cut a word of it.")
 
@@ -52,8 +55,9 @@ MINE = ("THE AUTHOR'S OWN MATERIAL, already in the video folder. Use every file,
         'A video is a scene {{"show": "footage", "file": "<its path>", "start": <seconds into it>}}: it plays without its own sound for as long '
         "as the scene's line (or `secs`), so do not ask it for longer than it lasts; a long one can serve several scenes, each with its own "
         '`start`. A picture is a scene {{"show": "image", "file": "<its path>"}} with a `camera` move and no `prompt`. Neither needs a '
-        "`credit`. You cannot see the files: go by their names and by what the text says they show. Do not generate what the material "
-        "already shows; what it does not cover is made as usual.")
+        "`credit`. You cannot see the files: go by their names and by what the text says they show. The line spoken over a file is about what "
+        "that file shows, so write that scene's line for it. Whatever a file shows is seen through the file: no generated picture, clip or "
+        "talking character of the same subject doing the same thing. What the material does not cover is made as usual.")
 
 
 def look(f: Path) -> dict:
@@ -232,17 +236,25 @@ def ask(d, plan, messages, what="script", est=0.06):
                 raise SystemExit(f"the writer ({st['llm']}) returned invalid JSON twice: {e}. Try --llm with another model.")
             print(f"  the {what} answer was not valid JSON ({str(e)[:60]}; {len(text)} characters): asking again")
             effort = "low"
+            if not text.strip() and "none" in ((api.model("text", st["llm"]).get("reasoning") or {}).get("supported_efforts") or []):
+                effort = "none"  # it thought its whole allowance away: this time it answers without thinking first
             if text.strip():  # an empty answer was cut off mid-thought: the same question again; anything else is shown its mistake
                 messages = messages + [{"role": "assistant", "content": text[:20000]},
                                        {"role": "user", "content": f"That was not valid JSON ({e}). Return your answer again, complete, as one valid JSON object."}]
 
 
 def patch(plan, body):
-    """Apply an answer to the plan: a whole plan (scenes as a list), or only what changes ({"set": {key: value}, "scenes": {"3": scene}})."""
+    """Apply an answer to the plan: a whole plan (scenes as a list), or only what changes ({"set": {key: value}, "scenes": {"3": scene}}).
+    In a new scene list a number stands for the scene that has that number now: kept to the character, so nothing of it is paid again."""
+    old = plan.get("scenes") or []
     if isinstance(body.get("scenes"), list):
         plan |= {k: body[k] for k in KEYS if k in body}
+    else:
+        plan |= {k: v for k, v in (body.get("set") or {}).items() if k in KEYS}
+    if isinstance(plan.get("scenes"), list):
+        plan["scenes"] = [old[int(s)] if isinstance(s, (int, str)) and str(s).isdigit() and int(s) < len(old) else s for s in plan["scenes"]]
+    if isinstance(body.get("scenes"), list):
         return
-    plan |= {k: v for k, v in (body.get("set") or {}).items() if k in KEYS}
     for i, s in (body.get("scenes") or {}).items():  # ponytail: one scene for one scene, so scene numbers (ref, cutdowns) hold; set.scenes for more
         if str(i).isdigit() and int(i) < len(plan["scenes"]) and isinstance(s, dict):
             plan["scenes"][int(i)] = s
@@ -261,6 +273,9 @@ def fit(plan):
 
 
 def checked(d, plan) -> tuple[bool, str]:
+    sc = plan.get("scenes")
+    if not isinstance(sc, list) or not all(isinstance(s, dict) for s in sc):  # the check reads scenes as objects
+        return False, "✗ 'scenes' must be a list of scenes, each an object with 'show' (or, in set.scenes, the number of a scene that stays)"
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         ok = engine.check(d, engine.norm(plan), online=False)
@@ -312,10 +327,13 @@ def screenplay(plan) -> str:
     for i, s in enumerate(plan["scenes"]):
         if s.get("chapter"):
             out += [f"## {s['chapter']}", ""]
-        pic = s.get("prompt") or s.get("text") or s.get("query") or s.get("value") or (s.get("chart") or {}).get("title", "")
+        over = s.get("text") if s["show"] not in ("card", "title") else None  # words set over a picture
+        pic = s.get("prompt") or (not over and s.get("text")) or s.get("query") or s.get("value") or (s.get("chart") or {}).get("title", "") or s.get("file") or ""
         out.append(f"**{i}. {s['show'].upper()}**" + "".join(f" · {k}: {s[k]}" for k in ("beat", "place", "shot", "camera") if s.get(k) is not None)
                    + (f" · {s['transition']}" if s.get("transition") else ""))
         out.append(f"> {pic}" + (f" — *{s['action']}*" if s.get("action") else ""))
+        if over:
+            out.append(f"> _on screen: {over}_")
         if s.get("direction"):
             out.append(f"> _direction: {s['direction']}_")
         if s.get("say"):

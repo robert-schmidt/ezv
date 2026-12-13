@@ -91,7 +91,8 @@ Every scene has `say` (what is heard over it) or `secs` (a silent beat), and its
 (`narrator` or a character id: whose voice), `cast` (character ids shown in the picture: their reference portrait keeps them
 identical), `place` (a place id: where it is set), `shot`, `camera`, `chapter` (starts a chapter: YouTube chapters, and a new voice
 take), `transition` (cut, fade, slide, zoom, blur, flash, wipe, whip), `fx` (zoom-punch, shake, freeze, flash, vhs: at `fxAt` 0-1
-of the scene), `credit` (a label chip, e.g. "AI reconstruction"), `lower` (`{"name", "role"}` lower-third), `sfx` (a sound-effect
+of the scene), `credit` (a label chip, e.g. "AI reconstruction"), `lower` (`{"name", "role"}` lower-third), `text` on a scene that shows a
+picture (image, video, t2v, talk, footage: a few words set over it, such as the on-screen text a script asks for), `sfx` (a sound-effect
 prompt), `ref` (the number of an earlier scene whose still to draw this one after: for a recurring subject that is not a character,
 an animal, a machine, an organ), `sound` (true: keep the AI clip's own generated audio under the voice), `direction` (free notes for humans;
 ignored by the pipeline), `secs` (hold the picture at least this long), `redo` (a number: raise it to have this scene's picture, and

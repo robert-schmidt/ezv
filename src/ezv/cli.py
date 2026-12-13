@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, config, dice, engine, presets
+from . import __version__, api, config, dice, engine, presets
 
 SHAPE_FLAGS = {  # flag → setting (the rest via --set key=value)
     "aspect": "aspect", "res": "res", "fps": "fps", "length": "length", "max-cost": "max_cost", "image-model": "image_model",
@@ -93,7 +93,7 @@ def idea_of(s: str) -> str:
         return s
 
 
-def main(argv=None):
+def run(argv=None):
     p = argparse.ArgumentParser(prog="ezv", description="ezv: an AI video director. One line in, a finished video out.")
     p.add_argument("--version", action="version", version=f"ezv {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -237,6 +237,13 @@ def main(argv=None):
         for k, (name, snip) in MCP_SNIPPETS.items():
             if a.tool in (None, k):
                 print(f"# {name}\n{snip}\n")
+
+
+def main(argv=None):
+    try:
+        run(argv)
+    except api.BudgetError as e:  # the budget did its job: one line saying so, not a traceback
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
-const NEEDS_CLI = [0, 4, 0];  // the command line this version of the app was made for; an older one still works, with less
+const NEEDS_CLI = [0, 4, 1];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {

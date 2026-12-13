@@ -122,6 +122,17 @@ const Lower = ({name, role}: {name: string; role?: string}) => {
   </div>;
 };
 
+// words set over a picture (`text` on a scene that shows one): a script's on-screen text, above the middle so the captions stay clear
+const Over = ({text}: {text: string}) => {
+  const th = React.useContext(Th), {u, tall} = useU(), f = useCurrentFrame(), x = ease(f, 6, 20);
+  return <div style={{position: 'absolute', top: (tall ? 300 : 110) * u, left: 70 * u, right: 70 * u, display: 'flex', justifyContent: tall ? 'center' : 'flex-start',
+    opacity: x, transform: `translateY(${(1 - x) * -30 * u}px)`}}>
+    <div style={{...font(th.display), fontSize: Math.max(44, Math.min(72, 1700 / text.length)) * u, lineHeight: 1.1, color: th.text, background: `${th.bg}E0`,
+      padding: `${14 * u}px ${26 * u}px`, borderLeft: `${8 * u}px solid ${th.accent}`, textAlign: tall ? 'center' : 'left', maxWidth: tall ? '100%' : '60%', textWrap: 'balance',
+      textTransform: th.caps ? 'uppercase' : 'none'}}>{text}</div>
+  </div>;
+};
+
 const ChapterTag = ({n, title}: {n: number; title: string}) => {
   const th = React.useContext(Th), {u} = useU(), f = useCurrentFrame(), o = ease(f, 6, 18) * (1 - ease(f, 110, 130));
   return <div style={{position: 'absolute', top: 60 * u, left: 80 * u, opacity: o, fontFamily: MONO, fontSize: 26 * u, letterSpacing: 5 * u, color: th.text}}>
@@ -224,6 +235,7 @@ const Video = ({scenes, words, music, total, theme, captions, fx, endCard, water
             <Enter kind={s.transition}><Effects s={s}><Visual s={s} i={i} fps={fps} /></Effects></Enter>
             {s.credit && <Chip text={s.credit} at={tall ? 'top' : 'bottom'} />}
             {s.lower && <Lower name={s.lower.name} role={s.lower.role} />}
+            {s.text && (s.img || s.clip || s.show === 'footage') && <Over text={s.text} />}
             {s.chapter && !tall && chapterNo[i] > 1 && <ChapterTag n={chapterNo[i] - 1} title={s.chapter} />}
           </Sequence>
         ))}

@@ -550,3 +550,36 @@ def test_your_own_videos_and_pictures_become_scenes(home, tmp_path, monkeypatch,
         writer.bring(d, [tmp_path / "gone.mp4"])
     monkeypatch.setattr(mcp_server.subprocess, "Popen", lambda *a, **k: type("P", (), {"pid": 1})())
     assert mcp_server._use(["/a/b.mp4", "/c d.jpg"]) == ["--use", "/a/b.mp4", "--use", "/c d.jpg"] and mcp_server._use(None) == []
+
+
+def test_what_a_real_writer_model_got_wrong_is_survived(home, monkeypatch, capsys):
+    """Found by paid runs: a scene list that names kept scenes by number, an answer thought away, a budget stop shown as a traceback."""
+    from ezv import cli
+    d, plan = writer.new("w", "explainer", "short", "low", idea="honey", seed=1)
+    a, b, c = ({"show": "image", "say": f"{w} two three.", "prompt": w} for w in ("One", "Four", "Seven"))
+    plan |= {"title": "T", "style": "s", "scenes": [a, b, c]}
+    new = {"show": "image", "say": "Ten.", "prompt": "a hive", "text": "Day 3: bubbles"}
+    writer.patch(plan, {"set": {"scenes": [0, "2", new]}})  # a number is that scene as it was: nothing of it is paid again
+    assert plan["scenes"] == [a, c, new] and writer.checked(d, plan)[0]
+    assert "> _on screen: Day 3: bubbles_" in writer.screenplay(plan)  # words over a picture are shown as such
+    writer.patch(plan, {"set": {"scenes": ["the first one", 9]}})  # not scenes: refused in words, for the model to repair
+    ok, report = writer.checked(d, plan)
+    assert not ok and "list of scenes" in report
+
+    who = {"characters": {"peg": {"look": "a grey cat"}}}  # a portrait is paid for only when a picture still to be made shows the character
+    assert engine.seen(who | {"scenes": [{"show": "image", "file": "mine/cat.jpg", "cast": ["peg"]}, {"show": "footage", "file": "mine/cat.mp4"}]}) == []
+    assert engine.seen(who | {"scenes": [{"show": "image", "prompt": "the cat", "cast": "peg"}]}) == ["peg"]
+    assert engine.seen(who | {"scenes": [{"show": "talk", "speaker": "peg", "say": "Hello."}]}) == ["peg"]
+
+    efforts, answers = [], ["", "{\"a\": 1}"]
+    monkeypatch.setattr(api, "model", lambda kind, mid: {"reasoning": {"supported_efforts": ["high", "low", "none"]}})
+    monkeypatch.setattr(api, "chat", lambda d, model, messages, cap, effort=None, **k: efforts.append(effort) or answers.pop(0))
+    plan["scenes"] = [a]
+    assert writer.ask(d, plan, [{"role": "user", "content": "x"}]) == {"a": 1} and efforts == ["low", "none"]  # no thinking the second time
+
+    def over(argv):
+        raise api.BudgetError("budget: script (~$0.06) would take this video to $0.06, over max_cost $0.05.")
+    monkeypatch.setattr(cli, "run", over)
+    with pytest.raises(SystemExit, match="^budget: script"):  # one line, where the app and a person look for it
+        cli.main(["script", "x"])
+

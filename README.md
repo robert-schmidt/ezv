@@ -275,6 +275,7 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 **A prompt that is already a script.** When the idea reads as a script or a detailed brief (scenes, timestamps, speakers, "On
 screen:" and the like), ezv follows it instead of writing over it: the lines you gave are spoken word for word, your scenes
 stay in your order, the length is the script's own, and the writer fills in only what you left open (pictures, camera, music).
+On-screen text you give for a scene is set over that scene's picture.
 `ezv script @my-script.md` reads it from a file.
 
 **Your own material.** `ezv script "A day at the harbour: the clip is the boats leaving, the photo is the lighthouse" --use

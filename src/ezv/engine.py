@@ -105,6 +105,14 @@ def cast_of(s) -> list:
     return [c] if isinstance(c, str) else list(c)
 
 
+def seen(plan) -> list:
+    """The characters some picture still to be made shows (in its cast, or speaking on screen): only they need a portrait. One who is
+    only heard, or only in the author's own files, costs nothing."""
+    made = [s for s in plan["scenes"] if s.get("show") in DRAWN + ("t2v",) and not s.get("file") and not s.get("photo")]
+    who = {c for s in made for c in cast_of(s) + [s.get("speaker") if s["show"] == "talk" else None]}
+    return [c for c in characters(plan) if c in who]
+
+
 def voice_of(plan, s) -> tuple[str, str, str]:
     """(tts model, voice, delivery) for a scene's speaker: a character's own voice, else the narrator's."""
     sp, chars = s.get("speaker") or "narrator", characters(plan)
@@ -411,7 +419,7 @@ def estimate(plan, d=None) -> dict:
     least = min([x for x in (vm.get("supported_durations") or [5]) if x > 0] or [5])
     pic = {f.name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo") and need(f := img_path(root, plan, s))}
     sets = [p for p in places(plan) if any(s.get("place") == p and s.get("show") in DRAWN + ("t2v",) for s in sc) and need(place_path(root, plan, p))]
-    faces = [c for c in characters(plan) if need(char_path(root, plan, c))]
+    faces = [c for c in seen(plan) if need(char_path(root, plan, c))]
     img_usd = still_usd(st["image_model"])
     clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v") and need(clip_path(root, plan, s)))
     talk = sum(max(2, est_secs(plan, s)) * talk_s for s in sc if is_lipsync(plan, s) and need(clip_path(root, plan, s)))
@@ -922,7 +930,7 @@ def images(d, plan):
             sources.auto_photo(d, plan, s)
     chars = characters(plan)
     W, H = out_size(plan)
-    todo_c = [c for c in chars if not chars[c].get("ref")]
+    todo_c = [c for c in seen(plan) if not chars[c].get("ref")]
     pmap(lambda c: gen(d, plan, f"Character reference portrait: {chars[c]['look']}. Head and shoulders, facing the camera, neutral expression, even soft light, "
                                 f"plain mid-grey background. {style(plan)}.{NO_TEXT}", char_path(d, plan, c), aspect="1:1", vf="scale=1024:1024"), todo_c)
     pl = places(plan)
