@@ -60,7 +60,7 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
-const NEEDS_CLI = [0, 6, 0];  // the command line this version of the app was made for; an older one still works, with less
+const NEEDS_CLI = [0, 7, 0];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {
@@ -115,7 +115,10 @@ function updateLine() {
 }
 
 async function refreshList() {
+  const was = new Set(S.videos.filter((v) => v.running).map((v) => v.slug));
   S.videos = (await ezv.tool('ezv_list').catch(() => null)) || [];
+  const paused = S.videos.find((v) => v.blocked && was.has(v.slug) && !(S.view === 'video' && S.slug === v.slug));
+  if (paused) toast(`“${short(paused.title || paused.slug)}” is paused: ${paused.blocked}. Open it to see what to do and carry on.`);
   if (S.pending && S.videos.some((v) => v.slug === S.pending.slug)) S.pending = null;
   renderSide();
   clearTimeout(refreshList.t);
@@ -125,7 +128,7 @@ async function refreshList() {
 function renderSide() {
   const rows = [...(S.pending ? [{ slug: S.pending.slug, title: short(S.pending.idea), running: true }] : []), ...S.videos];
   $('#videos').innerHTML = rows.map((v) => {
-    const state = v.running ? ['Working', 'run'] : v.error ? ['Stopped', 'bad'] : v.stage === 'done' ? [money(v.spent_usd), ''] : v.stage === 'questions' ? ['Waiting for your answers', 'wait'] : ['Script ready', ''];
+    const state = v.running ? ['Working', 'run'] : v.blocked ? ['Paused', 'wait'] : v.error ? ['Stopped', 'bad'] : v.stage === 'done' ? [money(v.spent_usd), ''] : v.stage === 'questions' ? ['Waiting for your answers', 'wait'] : ['Script ready', ''];
     return `<button class="vid${S.view === 'video' && S.slug === v.slug ? ' on' : ''}" data-slug="${esc(v.slug)}" title="${esc(v.title || v.slug)}">
       ${v.thumb ? `<img src="${esc(media(v.slug, v.thumb))}" alt="" loading="lazy">` : '<i></i>'}
       <span class="t">${esc(v.title || v.slug)}</span><span class="s ${state[1]}">${state[0]}</span></button>`;
@@ -135,6 +138,7 @@ function renderSide() {
 
 function show(view, slug) {
   clearTimeout(S.timer);
+  if ($('#fixit').open) $('#fixit').close();
   $('#toast').hidden = true;  // a note about the screen being left
   S.view = view;
   S.slug = slug || null;
@@ -326,6 +330,8 @@ async function refreshVideo(full) {
     if (S.slug !== slug) return;
     v.check = null;
     renderVideo();
+    if (st.blocked && !st.running && S.fixShown !== `${slug}|${st.started}`) fixit();
+    else if (!st.running && S.again === slug) S.again = null;  // it carried on without stopping again
     if (v.has && !st.running) estimate();
     if (was) { refreshList(); if (!st.running) { balance(); setTimeout(balance, 45000); } }  // OpenRouter books a job's cost some seconds late
   } else renderProgress();
@@ -372,16 +378,59 @@ function renderVideo() {
     <section class="block" id="estimate" hidden></section>
     <section class="block" id="progress" hidden></section>
     ${!st.running && !has && !st.questions ? `<section class="block bad"><h2>The script was not written</h2>
-      ${plain(st.error)}<pre>${esc(st.error || 'Nothing was logged.')}</pre>
-      <p class="row"><button data-act="again">Start again</button><button class="quiet" data-act="trash">Delete</button></p></section>` : ''}
+      ${st.blocked ? paused(st.blocked) : plain(st.error)}<pre>${esc(st.error || 'Nothing was logged.')}</pre>
+      <p class="row">${st.blocked ? '<button class="primary" data-act="resume">Carry on</button><button data-act="fixit">What to do</button>' : ''}<button data-act="again">Start again</button><button class="quiet" data-act="trash">Delete</button></p></section>` : ''}
     ${st.error && has && !st.running ? `<section class="block bad"><h2>${st.error === 'stopped' ? 'Stopped' : st.job === 'revise' ? 'The change was not made' : 'It stopped before the end'}</h2>
       ${st.error === 'stopped' ? '<p>Nothing more is being spent. Everything made so far is kept, so carrying on does not pay for it twice.</p>'
-        : `${plain(st.error)}<pre>${esc(st.error)}</pre>${st.job === 'revise' ? '<p>The script is as it was.</p>' : ''}`}</section>` : ''}
+        : `${st.blocked ? paused(st.blocked) : plain(st.error)}<pre>${esc(st.error)}</pre>${st.job === 'revise' ? '<p>The script is as it was.</p>' : ''}`}
+      ${st.blocked ? '<p class="row"><button data-act="fixit">What to do</button></p>' : ''}</section>` : ''}
     <details class="log"><summary>What ezv printed</summary><pre id="log"></pre></details>
     <p class="row end"><span><button class="quiet" data-act="show">Open the folder</button><button class="quiet" data-act="plan">Open the plan file</button></span><button class="quiet" data-act="trash">Delete this video</button></p>
   </div>`;
   renderProgress();
   main.scrollTop = main.scrollHeight;
+}
+
+// ---- a job stopped by something only the person can fix on OpenRouter's side (a key's limit, credit, the key, a busy model, no
+// connection): what to do, where, and a way to carry on once it is done. Everything made is kept; carrying on makes only the rest.
+const coded = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');  // the CLI's words, with its commands as code
+const paused = (b) => `<p><b>Paused: ${esc(b.title)}.</b> ${coded(b.fix)}</p>`;
+function fixit() {
+  const { st, has } = S.v, b = st.blocked, again = S.again === S.slug;
+  S.fixShown = `${S.slug}|${st.started}`;
+  S.again = null;
+  const box = $('#fixit');
+  box.innerHTML = `<h2 id="fixit-h">${esc(b.title)}</h2>
+    ${again ? '<p class="still">You carried on, and OpenRouter still says no.</p>' : ''}
+    <p>${coded(b.fix)}</p>
+    ${b.url ? '<p><button data-act="openFix">Open it on OpenRouter</button></p>' : b.why === 'auth' ? '<p><button data-view="settings">Open Settings</button></p>' : ''}
+    <p class="from">Nothing made so far is lost${st.spent_usd >= 0.005 ? `: the ${money(st.spent_usd)} spent on this video is in its folder` : ''}.
+      Carrying on makes only what is missing${has ? '' : ' (the script first)'}, so nothing is paid for twice.</p>
+    <p class="still" id="fixnote" hidden></p>
+    <p class="row"><button class="primary" data-act="resume">It is fixed: carry on</button><button class="quiet" data-act="later">Not now</button></p>
+    <details><summary>What OpenRouter said</summary><pre>${esc(st.error)}</pre></details>`;
+  if (!box.open) box.showModal();
+}
+async function resume() {
+  const { st, has, plan } = S.v, b = st.blocked || {}, note = (t) => { const n = $('#fixnote'); if (n) { n.hidden = false; n.textContent = t; } else toast(t); };
+  let yes;
+  if (has) {  // the price of the rest, from the CLI's own check, which also says when OpenRouter still has too little credit
+    const c = await tool('ezv_check', { slug: S.slug });
+    const trouble = c.report.split('\n').filter((l) => l.trim().startsWith('✗')).map((l) => l.trim().slice(1).trim());
+    const limit = c.report.split('\n').find((l) => /key's own spending limit has \$0\.00 left/.test(l));  // OpenRouter still shows the key's limit used up
+    if (limit) return note(`Not yet: ${limit.trim().replace(/^!\s*/, '')}`);
+    if (st.job !== 'revise' && !c.ok) return note(`Not yet: ${trouble.join(' ') || 'the check did not pass.'}`);
+    yes = await pay(st.job === 'revise' ? c.revise_usd : c.left?.total, 'Carry on', st.job === 'revise' ? 'The change is written again; nothing else is made yet.'
+      : `What is already made is not paid for again.${c.budget ? ` It cannot go over the ${money(c.budget)} you allowed for this video.` : ''}`);
+  } else if (b.through) {
+    const limit = money(plan?.settings?.max_cost);
+    yes = await ezv.confirm(`Carry on and make the whole video for up to ${limit}?`, `The script is written and the video made in one go, and it can spend up to ${limit} of your OpenRouter credit without asking again.`, 'Carry on');
+  } else yes = await pay(undefined, 'Carry on', 'The script is written; you read it, and see the price of the video, before anything else is spent.');
+  if (!yes) return;
+  if ($('#fixit').open) $('#fixit').close();
+  S.again = S.slug;
+  await tool('ezv_resume', { slug: S.slug, wait_seconds: 0 });
+  refreshVideo(true);
 }
 
 // what the first read made of the idea and the files, and what it asks: an option is picked for each (the likeliest is ticked), the
@@ -661,6 +710,10 @@ const ACTS = {
   undo: async () => { await tool('ezv_undo', { slug: S.slug }); toast('The script from before the last change is back. Undo again to return to the change.'); refreshVideo(true); },
   render: async () => { await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
   stop: async () => { await tool('ezv_stop', { slug: S.slug }); refreshVideo(); },
+  resume: () => resume(),
+  fixit: () => fixit(),
+  later: () => $('#fixit').close(),
+  openFix: () => ezv.open('openrouter', S.v.st.blocked.url),
   trash: async () => { if (await ezv.trash(S.slug, S.v?.plan?.title)) { await refreshList(); show('new'); } },
   folder: async () => { if (await ezv.chooseFolder()) { await reload(); renderSettings(); } },
   update: () => ezv.update('install'),

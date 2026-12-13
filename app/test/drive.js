@@ -106,6 +106,26 @@ module.exports = async (win, app, asked) => {
       `answering says the script's price first, and every answer reaches the plan: ${qa}`);
     await until('the writer to stop at the refused key', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 120000);
 
+    // a stop only the person can fix on OpenRouter's side (here the key it refuses): a helper says what to do, and carrying on runs the same job again
+    await until('the helper for the refused key', `document.querySelector('#fixit')?.open`, 10000);
+    ok(/did not accept the key/.test(await text('#fixit h2')) && /Sign in again/.test(await text('#fixit')) && await js(`return !!document.querySelector('#fixit [data-view=settings]') && /nothing is paid for twice/.test(document.querySelector('#fixit .from').textContent)`),
+      `a stop to fix on OpenRouter's side opens a helper: what happened, what to do, and that nothing made is lost: ${await text('#fixit h2')}`);
+    await until('the list to say paused', `/Paused/.test(document.querySelector('#videos [data-slug=asked]')?.textContent)`, 15000);  // the list refreshes after the page
+    ok(/^Paused: /.test(await text('.block.bad p b')), 'the video is paused, not failed, in the list and on its page');
+    await shot('5b-fix-it');
+    asked.refuse = true;
+    const n1 = asked.length;
+    await click('#fixit [data-act=resume]');
+    await sleep(600);
+    ok(asked.length === n1 + 1 && /^Carry on for a few cents\?/.test(last().message) && await js(`return document.querySelector('#fixit').open`), `carrying on asks its price first, and No changes nothing: ${last().message}`);
+    asked.refuse = false;
+    await click('#fixit [data-act=resume]');
+    await until('the helper again, the key still refused', `document.querySelector('#fixit')?.open && /still says no/.test(document.querySelector('#fixit').textContent)`, 120000);
+    const jobs = await js(`return (await fetch(media('asked', 'log.txt', Date.now())).then((r) => r.text())).split('\\n').filter((l) => l.startsWith('=== ')).map((l) => l.replace(/^=== \\S+ \\S+ /, ''))`);
+    ok(jobs.length >= 2 && jobs.slice(-2).every((j) => j === 'ezv answer asked'), `carrying on runs the same job again with the answers kept, and a second refusal says so: ${jobs.slice(-2).join(', ')}`);
+    await click('#fixit [data-act=later]');
+    ok(await js(`return !document.querySelector('#fixit').open && !!document.querySelector('.block.bad [data-act=fixit]')`), 'Not now closes it, and the page keeps a way back to it');
+
     await click('#videos [data-slug=draft]');
     await until('the price of a video that has only a script', `document.querySelector('#estimate .price b')`, 60000);
     ok(/OpenRouter credit/.test(await text('#estimate .from')), `the price says where the money comes from: ${await text('#estimate .price')}. ${(await text('#estimate .from')).replace(/\s+/g, ' ').trim()}`);
@@ -280,7 +300,7 @@ module.exports = async (win, app, asked) => {
     await until('settings', `document.querySelector('.needs')`);
     const real = await js(`return S.app.version`);
     await js(`S.app.version = '0.2.3'; renderSettings()`);
-    ok(/older than this app expects \(0\.6\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
+    ok(/older than this app expects \(0\.7\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
     await click('#signin [data-act=login]');
     await until('the note about signing in', `/needs a newer ezv command line than 0\\.2\\.3/.test(document.querySelector('#toast').textContent)`);
     ok(await js(`return !document.querySelector('#signin .live')`), 'and signing in asks for the update instead of failing');

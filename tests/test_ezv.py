@@ -704,3 +704,69 @@ def test_a_music_file_of_yours_is_the_soundtrack(home, tmp_path):
     engine.music(d, plan)
     assert engine.probe(d / "music.mp3") > 0.9  # any audio format, made into the mp3 the render plays
     assert "the author's own track plays" in writer.brief(plan, "the sea", "")
+
+
+def test_a_stop_to_fix_on_openrouters_side_is_explained_and_carried_on(home, monkeypatch):
+    from ezv import mcp_server
+    said = ('HTTP 403 /videos: {"error":{"message":"Key limit exceeded (monthly limit). Manage it using https://openrouter.ai/workspaces/'
+            'default/keys/50c9a7c $5.49 of $5.00 used; resets 2027-01-01T00:00:00.000Z. Limit: Per-API key limit.","code":403,'
+            '"metadata":{"limit_source":"openrouter_key_limit","remedy_hint":"Raise or remove this API key\'s usage limit at https://openr')
+    b = api.blocked(said)
+    assert b["why"] == "limit" and b["url"] == "https://openrouter.ai/workspaces/default/keys/50c9a7c" and "($5.49 of $5.00 used)" in b["fix"]
+    assert "2027-01-01" in b["fix"] and "key" in b["title"]
+    assert [api.blocked(f"HTTP {c} /images: x")["why"] for c in (402, 401, 429)] == ["credit", "auth", "busy"]
+    assert api.blocked('HTTP 403 /chat/completions: {"error":{"message":"Your input was flagged"}}') is None  # the prompt to change, not OpenRouter
+    assert api.blocked("budget: clip (~$0.40) would take this video to $1.10") is None
+
+    class Refused(api.urllib.error.HTTPError):
+        def __init__(self, body): super().__init__("u", 403, "x", {}, None); self.body = body
+        def read(self): return self.body.encode()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    for url, body, kind in (("/videos", said[20:], api.Blocked), ("/videos", '{"error":{"message":"flagged"}}', RuntimeError),
+                            ("https://example.org/f", said[20:], RuntimeError)):  # only OpenRouter's own answers stop a run like this
+        monkeypatch.setattr(api.urllib.request, "urlopen", lambda req, timeout=None, b=body: (_ for _ in ()).throw(Refused(b)))
+        with pytest.raises(kind) as e:
+            api.call(url)
+        assert type(e.value) is kind
+    assert not issubclass(api.Blocked, RuntimeError)  # the fallbacks that catch RuntimeError cannot swallow it
+
+    d = config.video_dir("v")
+    d.mkdir(parents=True)
+    (d / "job.json").write_text(json.dumps({"pid": 999999, "args": ["make", "an idea", "--slug", "v", "--preview"]}))
+    (d / "plan.json").write_text(json.dumps({"idea": "x", "settings": {}}))
+    engine.status(d, stage="script", error=None)
+    (d / "log.txt").write_text(f"=== ezv make\n\nYour OpenRouter key reached its spending limit. …\n{said}\n")
+    st = mcp_server.status("v")
+    assert st["blocked"]["why"] == "limit" and st["blocked"]["through"]  # no script yet: carrying on writes it and makes the video
+    assert mcp_server._resume(d)[0] == "make"
+    (d / "plan.json").write_text(json.dumps({"idea": "x", "settings": {}, "scenes": [{"show": "card", "text": "x"}]}))
+    engine.status(d, stage="clips")
+    assert not mcp_server.status("v")["blocked"]["through"]
+    assert mcp_server._resume(d) == ["run", "v", *[s for s in engine.ORDER if s not in ("render", "cutdowns")], "preview"]  # the stages, as a preview
+    (d / "job.json").write_text(json.dumps({"pid": 999999, "args": ["revise", "v", "shorter"]}))
+    assert mcp_server._resume(d) == ["revise", "v", "shorter"]
+    (d / "job.json").write_text(json.dumps({"pid": 999999, "args": ["script", "x", "--slug", "v"]}))
+    assert mcp_server._resume(d) == []
+
+
+def test_a_clip_openrouter_took_is_fetched_not_bought_again(home, monkeypatch):
+    d, f, bought = config.video_dir("v"), config.video_dir("v") / "clips" / "c.mp4", []
+
+    def call(path, body=None, raw=False, **k):
+        if path == "/videos":
+            bought.append(1)
+            return {"id": "j1", "status": "pending", "polling_url": "/videos/j1"}
+        if raw:
+            return b"mp4"
+        if not call.up:
+            raise api.Blocked("OpenRouter could not be reached: offline")
+        return {"id": "j1", "status": "completed", "usage": {"cost": 0.3}}
+    call.up = False
+    monkeypatch.setattr(api, "call", call)
+    monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    with pytest.raises(api.Blocked):
+        api.video_job(d, {"model": "m"}, f, 0.3)
+    assert f.with_name("c.mp4.job").exists() and not f.exists() and api.spent(d) == 0
+    call.up = True
+    api.video_job(d, {"model": "m"}, f, 0.3)
+    assert bought == [1] and f.read_bytes() == b"mp4" and not f.with_name("c.mp4.job").exists() and api.spent(d) == 0.3

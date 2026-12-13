@@ -584,6 +584,9 @@ def check(d, plan, online=True) -> bool:
             print(f"  OpenRouter balance ${credit:.2f}" + (f" · key cap ${cap:.2f} left" if cap is not None else ""))
             if credit < left["total"]:
                 errs.append(f"OpenRouter balance ${credit:.2f} < est. cost: top up at openrouter.ai/settings/credits")
+            if cap is not None and cap < left["total"]:  # ponytail: a warning, the estimate runs high; past the limit OpenRouter stops the run (api.Blocked)
+                warns.append(f"the OpenRouter key's own spending limit has ${max(cap, 0):.2f} left, less than this needs: it stops midway unless "
+                             "you raise it at openrouter.ai/settings/keys (what is made by then is kept)")
             if left.get("lipsync") and credit < 15:  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
                 warns.append(f"lip-sync: OpenRouter reserves a worst-case amount per avatar job and may refuse it at ${credit:.2f} credit "
                              "(those lines then play as animated portraits); ~$15+ credit avoids it")
@@ -1025,7 +1028,7 @@ def clips(d, plan):
         if s["show"] == "talk":
             try:
                 return lipsync(d, plan, s, f)
-            except RuntimeError as e:  # OpenRouter reserves a worst-case cost per avatar job; below it, the portrait speaks instead
+            except (RuntimeError, api.Blocked) as e:  # OpenRouter reserves a worst-case cost per avatar job; below it, the portrait speaks instead (a 402, perhaps)
                 if "weight_exceeds_budget" not in str(e) or not talk_own_voice(plan):
                     raise
                 print(f"  ! lip-sync refused by OpenRouter (it reserves its maximum cost up front; add credit to use it): "

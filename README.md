@@ -426,6 +426,7 @@ default `~/.cache/ezv`), `EZV_WORKDIR`.
 | Message | Fix |
 |---|---|
 | `No OpenRouter API key` | `ezv login` (or `ezv init` to paste one, or export `OPENROUTER_API_KEY`) |
+| `HTTP 403 … Key limit exceeded` | the OpenRouter key has a spending limit of its own (set when it was made): raise or remove it on the key's page, then run the same command again (`ezv run <slug>` once the script is written). `HTTP 402` is credit, `401` a refused key (`ezv login`), `429` a busy model. Nothing made so far is lost or paid twice |
 | `budget: … over max_cost` | raise `--max-cost`, pick a cheaper mode, or turn some clip scenes into stills. Nothing made so far is lost |
 | `lip-sync refused by OpenRouter` | OpenRouter reserves a worst-case amount per avatar job; with low credit (under ~$15) it refuses, and the line plays as the animated portrait. Top up, or `--talk still` |
 | `No provider … supports the requested parameter(s)` | the model doesn't take that size or aspect; ezv retries what it can, otherwise pick another `--image-model` / `--video-model` |

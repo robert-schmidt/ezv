@@ -13,7 +13,7 @@ const ABOUT = require('./about.json');
 if (process.env.EZV_APP_DATA) app.setPath('userData', process.env.EZV_APP_DATA);  // tests keep their own settings
 
 const WIN = process.platform === 'win32';
-const TOOLS = new Set(['ezv_doctor', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop', 'ezv_revise', 'ezv_undo', 'ezv_post', 'ezv_answer']);
+const TOOLS = new Set(['ezv_doctor', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop', 'ezv_revise', 'ezv_undo', 'ezv_post', 'ezv_answer', 'ezv_resume']);
 const SLUG = /^[A-Za-z0-9][\w.-]*$/;  // a folder name in the videos folder, never a path
 const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
   '.srt': 'text/plain; charset=utf-8', '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
@@ -200,6 +200,9 @@ const handlers = {
     if (what === 'link') {
       const url = Object.hasOwn(ABOUT.links, arg) ? ABOUT.links[arg] : '';  // only the links the app ships with
       if (/^https:\/\//.test(url)) await shell.openExternal(url);
+    } else if (what === 'openrouter') {  // the page OpenRouter named for the fix (a key's own page): OpenRouter's site and nothing else
+      const url = URL.canParse(arg) && new URL(arg).origin === 'https://openrouter.ai' ? String(arg) : '';
+      if (url && process.env.EZV_APP_DRIVE && !app.isPackaged) asked.opened = url; else if (url) await shell.openExternal(url);
     } else if (what === 'show') {
       const p = inside(arg, 'out', 'video.mp4');
       if (p && fs.existsSync(p)) shell.showItemInFolder(p); else if (inside(arg)) await shell.openPath(inside(arg));

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -16,6 +17,43 @@ UA = "ezv/0.1 (+https://github.com/robert-schmidt/ezv)"
 
 class BudgetError(RuntimeError):
     pass
+
+
+class Blocked(Exception):
+    """OpenRouter says no for a reason only the person can fix, on its side: a key's spending limit, no credit, a key it no longer
+    takes, a model turning requests away, no connection. Not a RuntimeError on purpose: the fallbacks that catch those (another
+    image model, a second take, an unchecked still) cannot get round it, so the job stops at once. Everything made is kept, so
+    carrying on once it is fixed pays for nothing twice. blocked() reads the message back into what to do."""
+
+
+FIXES = {  # why → (what happened, what to do, where): the person reads these, in the app and in a terminal
+    "limit": ("Your OpenRouter key reached its spending limit",
+              "This is not your credit running out: the key ezv uses has a limit of its own{used}. Raise or remove that limit on "
+              "OpenRouter{reset}, then carry on.", "https://openrouter.ai/settings/keys"),
+    "credit": ("Your OpenRouter credit ran out", "Add credit on OpenRouter, then carry on.", "https://openrouter.ai/settings/credits"),
+    "auth": ("OpenRouter did not accept the key", "It may have been deleted or disabled. Sign in again (Settings in the app, or "
+             "`ezv login`), then carry on.", None),
+    "busy": ("The model is turning requests away for now", "Its provider limits how much can be made at a time (some, like Veo, "
+             "also by the day). Wait a few minutes, or longer, then carry on; or pick another model.", None),
+    "offline": ("OpenRouter could not be reached", "Check the internet connection, then carry on.", None),
+}
+
+
+def blocked(text) -> dict | None:
+    """What a stopped job's error asks of the person ({why, title, fix, url}), or None when it is not one of those (a model that
+    failed, a plan to fix). Reads the message, so a job that stopped before this existed is read the same way."""
+    t = str(text or "")
+    why = ("limit" if re.search(r"HTTP 403\b", t) and re.search(r"limit exceeded|limit_source", t, re.I) else "credit" if "HTTP 402" in t
+           else "auth" if "HTTP 401" in t else "busy" if "HTTP 429" in t else "offline" if "OpenRouter could not be reached" in t else None)
+    if not why:
+        return None
+    title, fix, url = FIXES[why]
+    if why == "limit":
+        used, reset = re.search(r"\$[\d.]+ of \$[\d.]+ used", t), re.search(r"resets (\d{4}-\d\d-\d\d)", t)
+        fix = fix.format(used=f" ({used[0]})" if used else "", reset=f" (or wait: it resets on {reset[1]})" if reset else "")
+        url = (re.findall(r"https://openrouter\.ai/[\w./-]*\w", t) or [url])[0]  # the key's own page, when OpenRouter names it
+        title = title if re.search(r"key limit", t, re.I) else "A spending limit on OpenRouter was reached"
+    return {"why": why, "title": title, "fix": fix, "url": url}
 
 
 def h(*parts) -> str:
@@ -54,11 +92,14 @@ def call(path, body=None, raw=False, timeout=600, files=None, tries=5):
             if (e.code in (408, 429, 500, 502, 503, 504) or busy) and attempt < tries - 1:
                 time.sleep(int(e.headers.get("Retry-After") or 0) or min(60, (20 if busy else 5) * 2 ** attempt))
                 continue
-            raise RuntimeError(f"HTTP {e.code} {path.split('?')[0]}: {msg}") from None
-        except (urllib.error.URLError, TimeoutError):
+            said = f"HTTP {e.code} {path.split('?')[0]}: {msg}"
+            raise (Blocked if url.startswith(API) and blocked(said) else RuntimeError)(said) from None
+        except (urllib.error.URLError, TimeoutError) as e:
             if attempt < tries - 1:
                 time.sleep(min(60, 5 * 2 ** attempt))
                 continue
+            if url.startswith(API):
+                raise Blocked(f"OpenRouter could not be reached: {getattr(e, 'reason', e)}") from None
             raise
 
 
@@ -154,20 +195,34 @@ def tts_usd_char(mid: str) -> float:
 
 
 def video_job(d: Path, body: dict, f: Path, est: float, cap=None) -> dict:
-    """One OpenRouter /videos job (i2v, t2v, lip-sync…) → mp4 at f. Budget-checked, cost logged. → usage"""
-    guard(d, cap, est, f"{body['model']} {f.name}")
-    job = call("/videos", body)
+    """One OpenRouter /videos job (i2v, t2v, lip-sync…) → mp4 at f. Budget-checked, cost logged. → usage
+    A job OpenRouter took is written down next to f until its video is saved: a run that stops meanwhile (stopped, offline, a
+    limit reached) fetches that job when it carries on, instead of paying for the clip again."""
+    pend = f.with_name(f.name + ".job")
+    if pend.exists():
+        job = json.loads(pend.read_text())
+    else:
+        guard(d, cap, est, f"{body['model']} {f.name}")
+        job = call("/videos", body)
+        save(pend, json.dumps(job).encode())
     t0 = time.time()
-    while job.get("status") not in ("completed", "failed", "cancelled", "expired"):
-        if time.time() - t0 > 1800:
-            raise RuntimeError(f"{body['model']}: no result after 30 min (job {job.get('id')})")
-        time.sleep(10)
-        job = call(job.get("polling_url") or f"/videos/{job['id']}")
+    try:
+        while job.get("status") not in ("completed", "failed", "cancelled", "expired"):
+            if time.time() - t0 > 1800:
+                raise RuntimeError(f"{body['model']}: no result after 30 min (job {job.get('id')})")
+            time.sleep(10)
+            job = call(job.get("polling_url") or f"/videos/{job['id']}")
+    except RuntimeError as e:
+        if "HTTP 404" in str(e):  # OpenRouter no longer knows the job: the next try asks for a new one
+            pend.unlink(missing_ok=True)
+        raise
     if job["status"] != "completed":
+        pend.unlink(missing_ok=True)
         raise RuntimeError(f"{body['model']} {job['status']}: {job.get('error')}")
     u = job.get("usage") or {}
-    log_cost(d, f"{body['model']} {f.name}", u.get("cost", est))
     save(f, call((job.get("unsigned_urls") or [f"{API}/videos/{job['id']}/content?index=0"])[0], raw=True))
+    log_cost(d, f"{body['model']} {f.name}", u.get("cost", est))
+    pend.unlink(missing_ok=True)
     return u
 
 

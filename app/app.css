@@ -198,3 +198,10 @@ details[open] > summary { margin-bottom: 8px; }
 
 @keyframes pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+/* what to fix on OpenRouter's side before carrying on */
+#fixit { max-width: 520px; background: var(--panel); color: var(--text); border: 1px solid var(--amber); border-radius: 14px; padding: 22px 24px 18px; }
+#fixit[open] { display: grid; gap: 12px; }
+#fixit::backdrop { background: rgb(0 0 0 / .55); }
+#fixit h2 { font: 700 19px/1.25 var(--ui); letter-spacing: -.015em; }
+#fixit .still { color: var(--amber); }

@@ -270,6 +270,11 @@ def run(argv=None):
 def main(argv=None):
     try:
         run(argv)
+    except api.Blocked as e:  # something to fix on OpenRouter's side: what, and how to carry on; the error itself stays the last line
+        b = api.blocked(str(e)) or {"title": "OpenRouter said no", "fix": "", "url": None}
+        print(f"\n{b['title']}. {b['fix']}{' ' + b['url'] if b['url'] else ''}\nNothing made so far is lost or paid for again: once it is fixed, "
+              "run the same command again (`ezv run <slug>` when the script is already written).", flush=True)
+        sys.exit(str(e))
     except RuntimeError as e:  # a budget stop, or OpenRouter or a model saying no: one line, where the app and a person look, not a traceback
         sys.exit(str(e))
 
