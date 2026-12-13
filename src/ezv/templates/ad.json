@@ -1,5 +1,12 @@
 {
  "about": "a promo or product ad: problem, product, proof, call to action",
+ "cues": [
+  "\\b(an? )?(ad|ads|advert|advertisement|commercial|promo)\\b",
+  "\\bpromot(e|ing|ion)\\b",
+  "\\bproduct launch\\b",
+  "\\bcall to action\\b",
+  "\\bfor my (business|shop|store|brand|company|product|app|startup|restaurant|bakery|caf[eé]|salon|studio)\\b"
+ ],
  "kinds": {
   "video": 4,
   "image": 2,

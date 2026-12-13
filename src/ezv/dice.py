@@ -7,6 +7,7 @@ are added, values replaced; "replace": ["looks"] swaps a pool outright); a new n
 start from one). The dice draw a hand from the pools and the writer (an LLM or your AI tool) picks what fits the idea."""
 import json
 import random
+import re
 from pathlib import Path
 
 from . import config
@@ -70,6 +71,33 @@ def template(name: str, _seen=()) -> dict:
 
 def names() -> list:
     return [n for n in raw_templates() if not n.startswith("_")]
+
+
+AUTO, FALLBACK = "auto", "explainer"  # auto: the type picked from the idea's words and the author's own files; the fallback when nothing tells
+
+
+def types() -> dict:
+    """Every type the user can pick, auto first, each with what it makes."""
+    return {AUTO: "ezv picks the kind from your words and your own files"} | {n: template(n).get("about", "") for n in names()}
+
+
+def pick(idea: str, files=()) -> tuple:
+    """`auto`: the type whose cue words (a template's 'cues', regular expressions) the idea matches most; with the author's own photos
+    or videos and no cue, the type made for them ('own'). → (type, the words or the reason), or (None, "") when nothing tells, and the
+    writer model picks. ponytail: a count of cue words, not a reading: free and instant, so the app shows the pick before anything is
+    paid and one click changes it."""
+    best, why, top = None, "", 0
+    for n in names():
+        t = template(n)
+        if t.get("own") and not files:
+            continue
+        hits = [m[0] for c in t.get("cues", []) if (m := re.search(c, idea, re.I | re.M))]
+        if len(hits) > top:
+            best, why, top = n, f"from “{hits[0].strip()}”", len(hits)
+    if not best and files:
+        best = next((n for n in names() if template(n).get("own")), None)
+        why = "because you added your own " + ("pictures and videos" if len(set(files)) > 1 else f"{files[0]}s" if len(files) > 1 else files[0])
+    return best, why if best else ""
 
 
 def roll(type_name: str, settings: dict, seed=None, cfg=None) -> dict:

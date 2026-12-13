@@ -187,6 +187,9 @@ module.exports = async (win, app, asked) => {
     await click('#new');
     await until('the form again', `document.querySelector('#idea textarea') && document.querySelector('#idea [name=length]').placeholder`);
     ok((await js(`return document.querySelector('#idea textarea').placeholder`)) === 'One line is enough, but you can use complex prompts too.', 'the box says one line is enough and that more is welcome');
+    await type('How to repot an orchid');
+    await until('the kind to be picked from the words', `/^Auto: Tutorial, from “How to”/.test(document.querySelector('#about span').textContent)`);
+    ok(true, `the kind is picked from the words, free, before anything is paid: ${(await text('#about span')).slice(0, 64)}`);
     const small = await js(`return document.querySelector('#idea textarea').clientHeight`);
     const cheap = await text('#scriptcost');
     await type(SCRIPT);
@@ -217,9 +220,14 @@ module.exports = async (win, app, asked) => {
         ['out/video.mp4', ${JSON.stringify(still)}].map((rel) => S.app.workdir + '/octopus/' + rel))`);
     ok(await js(`const s = [...document.querySelectorAll('#files .s')].map((x) => x.textContent); return /^Video, 3\\d s, tall$/.test(s[0]) && /^Picture, /.test(s[1]) && document.querySelector('#idea').format.value === 'short'`),
       `a video and a picture are told apart, with the video's length: ${await js(`return [...document.querySelectorAll('#files .s')].map((x) => x.textContent).join(' / ')`)}`);
-    await until('the note on the material', `/builds the video from these/.test(document.querySelector('#reads').textContent)`);
+    await until('the note on the material', `/does not look inside them/.test(document.querySelector('#reads').textContent)`);
     ok(/what each one shows/.test(await js(`return document.querySelector('#idea textarea').placeholder`)), 'and the box says what happens to them and what to write');
+    ok(/^Auto: Transform, because you added your own pictures and videos/.test(await text('#about span')) && await js(`return document.querySelectorAll('#ideas [data-add]').length === 6`),
+      `with files of their own the kind is Transform, and what people make from them is offered: ${(await text('#about span')).slice(0, 72)}`);
     await type('A day with the octopus. My clip is the octopus swimming; my photo is its portrait.');
+    await click('#ideas [data-add]');
+    ok(await js(`return document.querySelector('#idea textarea').value === 'A day with the octopus. My clip is the octopus swimming; my photo is its portrait. Keep its own sound and add music.'`),
+      'a suggestion is added to what was typed, not put in its place');
     await shot('7c-own-material');
     await click('#idea button[value=script]');
     await until('the writer to start on the material', `S.view === 'video' && document.querySelector('#progress:not([hidden])')`);
@@ -248,7 +256,7 @@ module.exports = async (win, app, asked) => {
     await until('settings', `document.querySelector('.needs')`);
     const real = await js(`return S.app.version`);
     await js(`S.app.version = '0.2.3'; renderSettings()`);
-    ok(/older than this app expects \(0\.4\.1\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
+    ok(/older than this app expects \(0\.5\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
     await click('#signin [data-act=login]');
     await until('the note about signing in', `/needs a newer ezv command line than 0\\.2\\.3/.test(document.querySelector('#toast').textContent)`);
     ok(await js(`return !document.querySelector('#signin .live')`), 'and signing in asks for the update instead of failing');

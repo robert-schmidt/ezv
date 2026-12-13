@@ -16,7 +16,7 @@ SHAPE_FLAGS = {  # flag → setting (the rest via --set key=value)
 
 def shape_args(p):
     g = p.add_argument_group("shape (any setting; see `ezv options settings`)")
-    g.add_argument("-t", "--type", help=f"video type: {', '.join(dice.names())}")
+    g.add_argument("-t", "--type", help=f"video type: {', '.join(dice.types())} (auto: picked from the idea and your files)")
     g.add_argument("-f", "--format", help=f"format: {', '.join(presets.FORMATS)}")
     g.add_argument("-m", "--mode", help="low | medium | high")
     for flag, key in SHAPE_FLAGS.items():
@@ -53,8 +53,8 @@ def options(what):
             print(f"  {k:10} {f['aspect']:5} ~{f['length']}s  {f['about']}")
     if what in (None, "types"):
         print("TYPES (--type)  [yours: ~/.config/ezv/templates/*.json or ./ezv-templates/*.json]")
-        for n in dice.names():
-            print(f"  {n:12} {dice.template(n).get('about', '')}")
+        for n, about in dice.types().items():
+            print(f"  {n:12} {about}")
     if what in (None, "settings"):
         print("SETTINGS (--flag or --set key=value; defaults in config 'settings')")
         for k, (t, h) in presets.SETTINGS.items():
@@ -164,8 +164,10 @@ def run(argv=None):
         from .writer import GUIDE
         print(GUIDE)
     elif a.cmd == "roll":
-        s = presets.resolve(a.mode, a.format, overrides(a))
-        print(json.dumps({"settings": s, "dice": dice.roll(a.type or config.load()["type"], s, a.seed)}, indent=1, ensure_ascii=False))
+        t = a.type or config.load()["type"]
+        t = dice.FALLBACK if t == dice.AUTO else t  # no idea to read here
+        s = presets.resolve(a.mode, a.format, overrides(a), kind=t)
+        print(json.dumps({"settings": s, "dice": dice.roll(t, s, a.seed)}, indent=1, ensure_ascii=False))
     elif a.cmd == "new":
         from . import writer
         d, _ = writer.new(a.slug, a.type, a.format, a.mode, overrides(a), seed=a.seed, force=a.force)
@@ -242,7 +244,7 @@ def run(argv=None):
 def main(argv=None):
     try:
         run(argv)
-    except api.BudgetError as e:  # the budget did its job: one line saying so, not a traceback
+    except RuntimeError as e:  # a budget stop, or OpenRouter or a model saying no: one line, where the app and a person look, not a traceback
         sys.exit(str(e))
 
 

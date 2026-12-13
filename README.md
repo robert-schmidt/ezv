@@ -23,7 +23,10 @@ ezv make "why octopuses have three hearts" --format short --mode low
 ```
 
 - **Any format:** YouTube Shorts, TikTok, Reels (9:16), YouTube long-form with chapters and thumbnails (16:9), square and 4:5 feed videos.
-- **Any type:** explainer, documentary, podcast, interview, tutorial, story, ad, news, listicle, comedy, or your own template.
+- **Any type:** explainer, documentary, podcast, interview, tutorial, story, ad, news, listicle, comedy, or your own template;
+  `auto` (the default) picks one from your words, free, before anything is paid.
+- **Your own photos and videos:** bring them to life, make the people in them older or younger, restyle them, set them to
+  music (`transform`), or build any other kind of video on them. Your own video can keep its sound.
 - **Different every time:** each video rolls its own structure, angle, look, cast, palette, fonts, caption style and music from the type's pools.
 - **A script that argues:** the writer outlines first (the question, each step and why it follows, the answer), every scene has to serve a step, and an editor reads it before anything is paid for.
 - **Consistent characters and places:** one reference picture per character and per location conditions every later image and clip, with a fixed voice and a lower-third.
@@ -196,7 +199,10 @@ agent follows with `ezv_status`, so no tool call hits a client timeout. The serv
 | `square` | 1:1 | 30 s | feed video |
 | `portrait` | 4:5 | 30 s | feed video, ads |
 
-**Types:** `explainer`, `documentary`, `podcast`, `interview`, `tutorial`, `story`, `ad`, `news`, `listicle`, `comedy`.
+**Types:** `explainer`, `documentary`, `podcast`, `interview`, `tutorial`, `story`, `ad`, `news`, `listicle`, `comedy`,
+`transform` (your own photos or videos, changed as you say), and `auto`, the default: the type whose cue words the idea uses
+(`how to` → tutorial, `top 5` → listicle), `transform` when you add your own files and name no other kind, and otherwise the
+writer model reads the idea and picks (a fraction of a cent).
 Each is a JSON template of pools: structures, angles, looks, hooks, endings, cameras, palettes, fonts, caption styles,
 music, how many speakers and on-screen characters, and type-specific writing rules. `ezv roll -t podcast` shows one roll
 (free); `--seed` repeats a roll.
@@ -394,7 +400,7 @@ frontier model). Stills ($0.01-0.04), voice (~$0.02 a short) and the writer (cen
 | Key | Default | Meaning |
 |---|---|---|
 | `openrouter_api_key` | | your key (or `OPENROUTER_API_KEY`) |
-| `mode` / `format` / `type` | medium / short / explainer | defaults for new videos |
+| `mode` / `format` / `type` | medium / short / auto | defaults for new videos |
 | `workdir` | `ezv-videos` | where videos go, relative to the current folder |
 | `language` | English | script language |
 | `deny_models` | `[]` | model id prefixes never to use, e.g. `["google/"]` |

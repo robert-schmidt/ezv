@@ -1,5 +1,8 @@
 {
  "about": "deadpan AI comedy: absurd premise played completely straight",
+ "cues": [
+  "\\b(funny|comedy|comedic|hilarious|absurd|silly|parody|satire|satirical|spoof|mockumentary|deadpan|sketch|prank|jokes?)\\b"
+ ],
  "speakers": [
   1,
   2

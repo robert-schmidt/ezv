@@ -1,6 +1,6 @@
 """Modes (how much to spend), formats (where it plays) and every setting, with the order they apply in:
-format < mode < your config "settings" < flags on the command (or MCP arguments)."""
-from . import api, config
+format < mode < the type's own "settings" < your config "settings" < flags on the command (or MCP arguments)."""
+from . import api, config, dice
 
 FORMATS = {
     "short":     {"aspect": "9:16", "length": 45, "max_length": 180, "captions": "karaoke", "chapters": False, "thumbs": False,
@@ -102,7 +102,8 @@ def pick_talk_model(mode: str) -> str:
     return next((m for m in TALK_PREFS[mode] if m in ids), TALK_PREFS[mode][-1])
 
 
-def resolve(mode=None, fmt=None, overrides=None, cfg=None) -> dict:
+def resolve(mode=None, fmt=None, overrides=None, cfg=None, kind=None) -> dict:
+    """format < mode < the type's own 'settings' (a template key) < your config "settings" < flags"""
     cfg = cfg or config.load()
     mode, fmt = mode or cfg["mode"], fmt or cfg["format"]
     if mode not in MODES:
@@ -115,6 +116,7 @@ def resolve(mode=None, fmt=None, overrides=None, cfg=None) -> dict:
          "stretch": 1.1, "gate": True}
     s |= {k: v for k, v in m.items() if k != "about"}
     s["thumbs"] = m["thumbs"] if f["thumbs"] else 0
+    s |= dice.template(kind).get("settings", {}) if kind and kind != dice.AUTO else {}
     s |= {k: v for k, v in (cfg.get("settings") or {}).items() if k in SETTINGS}
     s |= {k: v for k, v in (overrides or {}).items() if v is not None}
     s.setdefault("video_model", None)

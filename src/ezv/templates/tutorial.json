@@ -1,5 +1,9 @@
 {
  "about": "step-by-step guidelines or a how-to: numbered steps, clear cards, demonstrations",
+ "cues": [
+  "\\bhow to\\b",
+  "\\b(tutorial|step[- ]by[- ]step|walkthrough|recipe|diy|beginner'?s guide|guide to)\\b"
+ ],
  "kinds": {
   "card": 3,
   "image": 2,

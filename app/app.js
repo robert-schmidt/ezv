@@ -14,6 +14,9 @@ const STEPS = [['Script', ['script']], ['Footage', ['check', 'sources', 'footage
   ['Clips', ['clips']], ['Music', ['music', 'sfx', 'thumbs']], ['Edit', ['render', 'cutdowns', 'preview']]];
 const ASPECT = { '9:16': 'tall', '4:5': 'tall', '16:9': 'wide', '1:1': 'square' };
 const IDEAS = ['Why octopuses have three hearts', 'A lighthouse keeper and her stubborn cat ride out a storm', 'Three mistakes people make brewing coffee at home'];
+// what people make from a picture or a video of their own; a click adds it to what they typed (what the file shows stays)
+const OWN = { picture: ['Bring it to life', 'Make them grow older, with music', 'Tell a short story with it'],
+  video: ['Keep its own sound and add music', 'Add a title and music', 'Tell what happens in it, in a voice-over'] };
 const NEEDS = [  // [doctor keys, name, what it is for, fix name]
   [['ffmpeg', 'ffprobe'], 'ffmpeg', 'cuts, mixes and encodes the video', 'ffmpeg'],
   [['node', 'npx'], 'Node.js', 'runs the editor that assembles the video', 'node'],
@@ -57,7 +60,7 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
-const NEEDS_CLI = [0, 4, 1];  // the command line this version of the app was made for; an older one still works, with less
+const NEEDS_CLI = [0, 5, 0];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {
@@ -169,7 +172,7 @@ function renderNew() {
         Making the whole video goes straight through, up to the spending limit.
         ezv is free; the models are paid from your own OpenRouter credit.</p>
     </form>
-    <p class="ideas">${IDEAS.map((i) => `<button class="quiet" data-idea="${esc(i)}">${esc(i)}</button>`).join('')}</p>
+    <p class="ideas" id="ideas"></p>
   </div>`;
   S.draft.files ||= [];
   renderFiles();
@@ -216,8 +219,12 @@ function renderFiles() {
     <span class="t" title="${esc(x.name)}">${esc(x.name)}</span>
     <span class="s">${[cap(x.kind), x.secs ? `${Math.round(x.secs)} s` : '', x.w ? lean(x.w, x.h) : ''].filter(Boolean).join(', ')}</span>
     <button type="button" class="quiet" data-drop="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></li>`).join('');
-  const ta = $('#idea textarea');
-  ta.placeholder = S.draft.files.length ? 'Say what to make from these, and what each one shows.' : 'One line is enough, but you can use complex prompts too.';
+  const ta = $('#idea textarea'), n = S.draft.files.length, kinds = [...new Set(S.draft.files.map((x) => x.kind))];
+  ta.placeholder = !n ? 'One line is enough, but you can use complex prompts too.'
+    : n === 1 ? 'Say what it shows and what to do with it: bring it to life, make us older, add music.'
+      : 'Say what each one shows and what to do with them: bring them to life, make us older, add music.';
+  $('#ideas').innerHTML = n ? kinds.flatMap((k) => OWN[k]).map((i) => `<button class="quiet" data-add="${esc(i)}">${esc(i)}</button>`).join('')
+    : IDEAS.map((i) => `<button class="quiet" data-idea="${esc(i)}">${esc(i)}</button>`).join('');
 }
 // the shape follows the material, until the person picks a shape themselves: a wide video in a tall frame loses its sides
 function suit() {
@@ -242,11 +249,13 @@ async function shape() {
   if (!f?.mode) return;
   for (const k of ['idea', 'type', 'format', 'mode', 'length', 'max_cost']) S.draft[k] = f[k].value;
   $('#about').innerHTML = [o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(t)}</span>`).join('');
-  const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0;
-  const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}) }).catch(() => null);
+  const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0, auto = f.type.value === 'auto';
+  const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}),
+    ...(cli(0, 5) ? { files: S.draft.files.map((x) => x.path) } : {}) }).catch(() => null);
   if (r && $('#idea') === f && n === shape.n) {
     const n = S.draft.files.length;
-    $('#reads').textContent = [n ? `ezv builds the video from ${n === 1 ? 'this: it becomes a scene' : 'these: each becomes a scene'}, free, and a video plays without its own sound. ezv does not look inside ${n === 1 ? 'it' : 'them'}, so say what ${n === 1 ? 'it' : 'each one'} shows.${S.draft.suited || ''}` : '',
+    if (auto) $('#about span').textContent = r.kind ? `Auto: ${cap(r.kind)}, ${r.why}. ${o.types[r.kind] ? `${cap(o.types[r.kind])}.` : ''}` : 'Auto: ezv reads your words and picks the kind when it writes the script.';
+    $('#reads').textContent = [n ? `ezv does not look inside ${n === 1 ? 'it: say what it shows' : 'them: say what each one shows'} and what to do with ${n === 1 ? 'it' : 'them'}. ${n === 1 ? 'Shown as it is, it is' : 'Shown as they are, they are'} free; brought to life or changed, paid like any clip or picture.${S.draft.suited || ''}` : '',
       r.directed ? `${count} words. This reads as a script or a detailed brief: ezv keeps what it gives as written (lines, scenes, order, directions) and writes only what it leaves open.`
         : count >= 80 ? `${count} words. A long prompt is read whole, and the directions in it are followed.` : n ? '' : READS].filter(Boolean).join(' ');
     f.length.placeholder = r.directed ? 'as written' : `${r.settings.length}`;
@@ -631,7 +640,12 @@ document.addEventListener('click', (e) => {
     const [i, j] = d.copy.split('.');
     ezv.copy(S.v.post.places[i].fields[j][1]).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 2500); });
   }
-  else if (d.idea) { $('#idea').idea.value = d.idea; $('#idea').idea.focus(); shape(); } else if (d.act) Promise.resolve(ACTS[d.act]()).catch(() => {});
+  else if (d.idea || d.add) {
+    const box = $('#idea').idea, had = d.add && box.value.trim().replace(/[.\s]*$/, '');
+    box.value = had ? `${had}. ${d.add}.` : d.idea || `${d.add}.`;
+    box.focus();
+    shape();
+  } else if (d.act) Promise.resolve(ACTS[d.act]()).catch(() => {});
   else if (b.id === 'new') show('new');
 });
 

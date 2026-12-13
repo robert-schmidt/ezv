@@ -60,7 +60,7 @@ const Clip = ({s}: {s: Scene}) => {
 
 const Footage = ({s, fps}: {s: Scene; fps: number}) => (
   <AbsoluteFill style={{filter: `brightness(${s.gain ?? 1}) contrast(1.05) saturate(1.05)`}}>
-    <OffthreadVideo src={staticFile(s.file!)} trimBefore={Math.round((s.start ?? 0) * fps)} muted playbackRate={s.rate ?? 1} style={fill} />
+    <OffthreadVideo src={staticFile(s.file!)} trimBefore={Math.round((s.start ?? 0) * fps)} muted={!s.sound} playbackRate={s.rate ?? 1} style={fill} />
     <Vignette />
   </AbsoluteFill>
 );

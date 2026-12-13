@@ -12,13 +12,14 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
 1. **Setup.** `ezv_doctor`. A missing key is fixed by the user in a terminal: `ezv login` (signs in with OpenRouter in the
    browser) or `ezv init` (never ask for the key in chat).
    A missing renderer: `ezv setup`.
-2. **Shape.** Pick the type, format and mode from the request (`ezv_options`). Ask only when it changes the result: the
+2. **Shape.** Pick the type, format and mode from the request (`ezv_options`); type `auto` lets ezv pick it from the idea and the files. Ask only when it changes the result: the
    budget for medium/high, or who the characters are. Modes: low (cents, drafts), medium (default, ~$1-4 a short), high (up to $15).
    Any setting can be overridden: `settings: {"aspect": "1:1", "length": 20, "max_cost": 2, "voice": "lily"}`.
 3. **Script.** Quick: `ezv_make(idea=…)` does everything. Pass the user's text whole as `idea`, however long: a brief or script
    they wrote is followed as written (their lines word for word, their scenes in their order), so do not shorten or rephrase it.
-   Their own videos and pictures go in `files` (absolute paths): each becomes a scene, free. ezv does not look inside them, so the
-   idea should say what each one shows; ask the user if it does not. Careful: `ezv_script(idea=…)`, read `script.md` (the argument
+   Their own videos and pictures go in `files` (absolute paths). ezv does not look inside them, so the idea should say what each
+   one shows and what to do with it (show it as it is, bring it to life, make the people in it older, keep a video's sound); ask
+   the user if it does not. Careful: `ezv_script(idea=…)`, read `script.md` (the argument
    first: the question, the answer and the beats; then the scenes), tell the user the idea and the cost estimate
    (`ezv_check`), fix what is weak with `ezv_plan`, then `ezv_run`. Writing the plan yourself: `ezv_guide` first, then
    `ezv_new` + `ezv_plan`: `logic` and `beats` before any scene, recurring locations in `places`, and the guide's editor's

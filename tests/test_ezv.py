@@ -162,7 +162,7 @@ def test_shot_place_and_beats(home, capsys):
     del sc[0]["ref"]
     sc[2]["ref"] = 0
     assert engine.ref_of(plan, sc[2]) is sc[0] and engine.img_path(d, plan, sc[2]) != engine.img_path(d, plan, sc[0])
-    assert "empty-location reference" in engine.image_prompt(plan, sc[0]) and "earlier still" in engine.image_prompt(plan, sc[2])
+    assert "empty-location reference" in engine.image_prompt(plan, sc[0]) and "earlier picture" in engine.image_prompt(plan, sc[2])
     assert engine.image_prompt(plan, sc[2]).startswith("Close-up, shallow depth of field: A leans in. The same person")  # the framing leads
     assert engine.check(d, plan, online=False)
     out = capsys.readouterr().out
@@ -582,4 +582,52 @@ def test_what_a_real_writer_model_got_wrong_is_survived(home, monkeypatch, capsy
     monkeypatch.setattr(cli, "run", over)
     with pytest.raises(SystemExit, match="^budget: script"):  # one line, where the app and a person look for it
         cli.main(["script", "x"])
+    monkeypatch.setattr(cli, "run", lambda argv: (_ for _ in ()).throw(RuntimeError('HTTP 401 /chat/completions: {"error": "User not found."}')))
+    with pytest.raises(SystemExit, match="^HTTP 401"):  # OpenRouter saying no is one line too
+        cli.main(["script", "x"])
 
+
+
+def test_the_kind_is_picked_from_the_words_and_your_own_files(home, monkeypatch):
+    """Found by a real run: a photo and "make us grow older together" became a made-up story about two strangers."""
+    from ezv import mcp_server
+    assert dice.pick("make us grow older together with a matching soundtrack", ["picture"])[0] == "transform"
+    assert dice.pick("how to repot an orchid")[0] == "tutorial" and dice.pick("Why octopuses have three hearts") == ("explainer", "from “Why”")
+    assert dice.pick("a story where my dog flies to Paris", ["picture"])[0] == "story"  # the words win over the files
+    assert dice.pick("add music", ["video"]) == ("transform", "because you added your own video")
+    assert dice.pick("make us grow older together") == (None, "")  # transform is for your own files only; nothing else tells
+    assert list(dice.types())[0] == "auto" and "transform" in dice.types()
+    assert presets.resolve("medium", "short", kind="transform")["research"] is False  # nothing to look up about your own photo
+    assert presets.resolve("medium", "short", {"research": True}, kind="transform")["research"] is True  # a flag still wins
+    roll = asyncio.run(mcp_server.build().call_tool("ezv_roll", {"type": "auto", "idea": "make us older", "files": ["/p/us.JPG"], "mode": "low"}))
+    roll = json.loads(roll.content[0].text)  # what the app shows under the idea, free, before anything is paid
+    assert (roll["kind"], roll["why"], roll["dice"]["type"]) == ("transform", "from “older”", "transform")
+
+    monkeypatch.setattr(config, "api_key", lambda: "k")  # nothing in the words names a kind: the writer model reads the idea
+    monkeypatch.setattr(api, "model", lambda kind, mid: {})
+    monkeypatch.setattr(api, "chat", lambda d, m, msgs, cap, **k: "Story.")
+    d, plan = writer.new("keeper", "auto", "short", "low", idea="A lighthouse keeper and her stubborn cat ride out a storm", seed=1)
+    assert plan["type"] == plan["dice"]["type"] == "story"
+    d, plan = writer.new("us", "auto", "short", "medium", idea="make us grow older together", seed=1, files=["picture"])
+    assert plan["type"] == "transform" and plan["settings"]["research"] is False
+
+    (d / "mine").mkdir()
+    (d / "mine" / "us.jpg").write_bytes(b"x")
+    plan |= {"title": "T", "style": "s", "material": [{"file": "mine/us.jpg", "kind": "picture", "w": 10, "h": 10}], "scenes": [
+        {"show": "image", "file": "mine/us.jpg", "secs": 2},
+        {"show": "video", "file": "mine/us.jpg", "action": "they smile", "secs": 3},  # brought to life
+        {"show": "video", "ref": 0, "prompt": "the same two people, thirty years older", "action": "they turn to each other", "secs": 3}]}  # changed
+    ok, report = writer.checked(d, plan)
+    assert ok, report
+    assert "whatever this description does not change stays as it is" in engine.image_prompt(plan, plan["scenes"][2])
+    assert [s["todo"] for s in engine.scenes(d, plan)] == [[], ["clip"], ["picture", "clip"]]  # your picture is not drawn again to move
+    plan["characters"] = {"us": {"ref": "mine/us.jpg"}}
+    plan["scenes"].append({"show": "talk", "speaker": "us", "say": "Happy birthday.", "prompt": "the two of them"})
+    ok, report = writer.checked(d, plan)
+    assert not ok and "does not make the people in it speak" in report  # nobody's own photo is lip-synced to words they never said
+
+    config.path().parent.mkdir(parents=True, exist_ok=True)
+    config.path().write_text(json.dumps({"type": "explainer"}))  # saved when explainer was everyone's default
+    assert config.load()["type"] == "auto"
+    config.save(config.load() | {"type": "explainer"})  # chosen since: kept
+    assert config.load()["type"] == "explainer"

@@ -1,5 +1,10 @@
 {
  "about": "a news brief: what happened, why it matters, what's next — sourced and dated",
+ "cues": [
+  "\\b(news|breaking|headlines?|bulletin)\\b",
+  "\\b(this week|this month|yesterday|announced|just (happened|announced|released))\\b",
+  "\\b(election|update on|latest on)\\b"
+ ],
  "kinds": {
   "footage": 3,
   "image": 2,

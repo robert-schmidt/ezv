@@ -1,0 +1,63 @@
+{
+ "about": "your own photos or videos, changed as you say: brought to life, made older or younger, restyled, set to music. No made-up story or cast",
+ "own": true,
+ "cues": [
+  "\\b(animate|animated|bring (it|this|them|her|him|us|me|my \\w+) to life|comes? alive|alive)\\b",
+  "\\b(older|younger|grow(ing)? old|age (us|me|them|him|her)|ag(e)?ing|de-?age)\\b",
+  "\\b(restyle|as an? (cartoon|painting|drawing|anime|sketch|watercolou?r)|in the style of|turn (it|this|them|us|me) into)\\b",
+  "\\bmake (it|this|them|us|me|her|him|my \\w+) (move|dance|smile|wave|walk|blink|laugh|fly|run)\\b",
+  "\\b(slideshow|montage|memories|photo (video|reel))\\b",
+  "\\b(set (it|this|them) to music|with (a |matching )*(music|soundtrack|song))\\b"
+ ],
+ "settings": {
+  "research": false
+ },
+ "speakers": [
+  1,
+  1
+ ],
+ "characters": [
+  0,
+  0
+ ],
+ "kinds": {
+  "video": 5,
+  "image": 2,
+  "footage": 2
+ },
+ "structures": {
+  "what the author asks for, in that order": {}
+ },
+ "replace": [
+  "angles",
+  "looks",
+  "hooks",
+  "endings",
+  "deliveries",
+  "rules"
+ ],
+ "angles": [
+  "exactly what the author asks for"
+ ],
+ "looks": [
+  "true to the author's own picture: its light, colours and grain"
+ ],
+ "hooks": [
+  "the author's own picture, as it is"
+ ],
+ "endings": [
+  "the last change, held a moment",
+  "back to the picture as it was"
+ ],
+ "deliveries": [
+  "warm and quiet"
+ ],
+ "music": {
+  "silence": 0
+ },
+ "guide": "Transform: the author's own pictures and videos are the video. Do what the idea asks with them, in its order, and nothing more: no plot, characters or places of your own, and no words unless the idea asks for them (a scene without words has `secs`, and the music carries it). Bring a picture to life with {\"show\": \"video\", \"file\", \"action\"}. Show a change (older, younger, another season, another style) with a scene drawn after the picture: {\"show\": \"video\" or \"image\", \"ref\": the number of the scene that shows the file, \"prompt\": the same people or things and only what is different}. Draw every change after the author's own picture, never after the last change, so faces do not drift. Open on the picture as it is. 'logic' and 'beats' are the steps of the change.",
+ "rules": [
+  "The people in the author's own pictures are only ever drawn after those pictures, never invented, and never speak (no talk scene).",
+  "No real brand logos in generated images."
+ ]
+}

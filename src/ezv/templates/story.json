@@ -1,5 +1,8 @@
 {
  "about": "a short narrative with characters, dialogue and a twist: fiction, fable, micro-drama",
+ "cues": [
+  "\\b(story|stories|tale|fable|fairy ?tale|once upon|adventure|short film|micro-?drama|bedtime)\\b"
+ ],
  "speakers": [
   1,
   3

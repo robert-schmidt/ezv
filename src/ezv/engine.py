@@ -288,17 +288,17 @@ def shots(f, thresh=0.3):
 
 
 def footage(d, plan, spec, x=0.5):
-    """A footage spec → a muted clip cropped to the plan's frame (x: where to crop a wide source for a tall frame, 0-1).
-    A string is a file in the video folder; a dict {"yt": id|URL | "url": direct file, "from", "to", "licence"?, "crop"?} or a
+    """A footage spec → a clip cropped to the plan's frame (x: where to crop a wide source for a tall frame, 0-1), muted unless it is
+    a file in the video folder (the author's own: a scene's "sound" plays it). A string is such a file; a dict {"yt": id|URL | "url": direct file, "from", "to", "licence"?, "crop"?} or a
     list of them is fetched section by section (yt-dlp / ffmpeg over HTTP) and cached in footage/."""
     W, H = frame(plan)
     if isinstance(spec, str):
         src = d / spec
-        f = d / "footage" / f"file_{h(spec, W, H, x, src.stat().st_mtime if src.exists() else 0)}.mp4"
+        f = d / "footage" / f"file_{h(spec, W, H, x, src.stat().st_mtime if src.exists() else 0, 'sound')}.mp4"
         if not f.exists():
             f.parent.mkdir(exist_ok=True)
             ff("-i", src, "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:(iw-{W})*{x}:(ih-{H})/2,fps={fps(plan)},setsar=1",
-               "-an", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", f)
+               "-c:a", "aac", "-b:a", "160k", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", f)
         return f
     f = d / "footage" / f"src_{h(json.dumps(spec, sort_keys=True), W, H, x)}.mp4"
     if f.exists():
@@ -485,8 +485,11 @@ def check(d, plan, online=True) -> bool:
             warns.append(f"scene {i}: camera '{s['camera']}' unknown (one of {', '.join(CAMERAS)}): used as written in the clip prompt")
         if s.get("shot") and s["shot"] not in SHOTS:
             warns.append(f"scene {i}: shot '{s['shot']}' unknown (one of {', '.join(SHOTS)}): used as written in the prompt")
-        if isinstance(s.get("ref"), int) and not (0 <= s["ref"] < i and sc[s["ref"]].get("prompt")):
-            E("'ref' must be the number of an earlier scene with a generated still")
+        r = sc[s["ref"]] if isinstance(s.get("ref"), int) and 0 <= s["ref"] < i else None
+        if isinstance(s.get("ref"), int) and not (r and r.get("show") in DRAWN and (r.get("prompt") or r.get("file"))):
+            E("'ref' must be the number of an earlier scene with a still (generated, or your own picture)")
+        if show == "talk" and ({s.get("file")} | {characters(plan).get(c, {}).get("ref") for c in [sp, *cast_of(s)]}) & mine:
+            E("a talk scene cannot show your own picture: ezv does not make the people in it speak")
         if s.get("place") and s["place"] not in pl:
             E(f"place '{s['place']}' is not in plan.places")
         if show in ("video", "t2v") and (m := TWO_ACTIONS.search(s.get("action", ""))):
@@ -855,7 +858,8 @@ def image_prompt(plan, s):
             + ": identical face, hair, clothing and build (" + "; ".join(f"{c.get('name', '')}: {c.get('look', '')}" for c in who) + ")") if who else "",
            f"Set in the location of the empty-location reference image ({p.get('look', '')}): the same objects, materials and light" if p else "",
            blocking(plan, s),
-           "The same subject as in the earlier still (reference image), looking identical, at a new moment" if ref_of(plan, s) else ""]
+           "The same subject as in the earlier picture (reference image), recognisably the same, at a new moment: whatever this description "
+           "does not change stays as it is" if ref_of(plan, s) else ""]
     use = [x.rstrip(".") + "." for x in use if x]
     if p or ref_of(plan, s):
         use.append("The reference images show who and where, not the framing: compose this picture new, exactly as described.")
@@ -1332,7 +1336,8 @@ def timeline(d, plan, only=None, aspect=None):
     dice = plan.get("dice") or {}
     theme = dict(dice.get("theme") or {})
     brand = config.load().get("brand") or {}
-    end = 0 if st["aspect"] in ("9:16", "4:5") or only is not None else (4 if st.get("chapters") else 2.5)
+    words = brand.get("outro") or plan.get("outro") or brand.get("name")  # an end card with nothing to say is not shown
+    end = 0 if st["aspect"] in ("9:16", "4:5") or only is not None or not words else (4 if st.get("chapters") else 2.5)
     total = round((t + end) * F)
     if st.get("fx", True):
         for sc, k in zip(scenes, tx_kinds(scenes, theme.get("enter", "fade"))):

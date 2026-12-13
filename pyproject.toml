@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ezv-video"
-version = "0.4.1"
+version = "0.5.0"
 description = "ezv: an AI video director for any AI coding tool. One line in, a finished video out (Shorts, TikTok, Reels, YouTube): script with dialogue and camera directions, voices, consistent characters, AI clips, licensed footage, music, captions, render. OpenRouter for every model, Remotion for the edit."
 readme = "README.md"
 license = "MIT"

@@ -8,9 +8,10 @@ the same instructions.
 - `ezv doctor` first. If the key is missing, the user runs `ezv login` (signs in with OpenRouter in the browser) or `ezv init` in
   their terminal; never ask for or handle the key.
 - `ezv options` lists modes, formats, types and settings. `ezv guide` is the plan format.
-- Fast: `ezv make "<idea>" -t <type> -f <format> -m <mode> [--length N --max-cost N --set key=value]`. The idea can be a long brief
+- Fast: `ezv make "<idea>" -t <type> -f <format> -m <mode> [--length N --max-cost N --set key=value]` (`-t auto`, the default, picks the type from the idea and the files). The idea can be a long brief
   or a finished script (`@file` reads it from a text file): a script is followed as written, not rewritten. `--use <file>` (repeatable)
-  builds on the user's own videos and pictures: each becomes a scene, free; say in the idea what each one shows.
+  builds on the user's own videos and pictures: say in the idea what each one shows and what to do with it (show it, bring it
+  to life, make the people older, keep a video's sound). Showing them is free; bringing to life and changing are paid like any clip or still.
 - Careful: `ezv script "<idea>" …` → read `ezv-videos/<slug>/script.md` (the argument first, then the scenes) → edit `plan.json` → `ezv check <slug>` (shows the
   cost estimate: tell the user before medium/high runs) → `ezv run <slug> voice images` → look at `out/stills.jpg` → `ezv run <slug>`.
 - Changing a video that exists: `ezv revise <slug> "<what to change>"` (or edit `plan.json`), then `ezv check <slug>`: `left to pay`

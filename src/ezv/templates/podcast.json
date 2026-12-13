@@ -1,5 +1,11 @@
 {
  "about": "two (or three) recurring hosts talking: consistent faces and voices, lip-synced, cutaways to visuals",
+ "cues": [
+  "\\bpodcasts?\\b",
+  "\\bco-?hosts?\\b",
+  "\\b(two|three|2|3) (hosts|friends) (talk|chat|discuss|debate|argue)",
+  "\\b(talk show|episode|banter)\\b"
+ ],
  "speakers": [
   2,
   3

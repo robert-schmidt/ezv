@@ -167,7 +167,7 @@ def build() -> MCPServer:
                           "portrait), video types (templates, incl. the user's own), every setting, voices and camera moves.")
     def ezv_options() -> dict:
         return {"modes": {k: v["about"] for k, v in presets.MODES.items()}, "formats": {k: f"{v['aspect']} ~{v['length']}s: {v['about']}" for k, v in presets.FORMATS.items()},
-                "types": {n: dice.template(n).get("about", "") for n in dice.names()}, "settings": {k: v[1] for k, v in presets.SETTINGS.items()},
+                "types": dice.types(), "settings": {k: v[1] for k, v in presets.SETTINGS.items()},
                 "voices": dice.VOICES, "cameras": list(engine.CAMERAS), "shots": list(engine.SHOTS), "defaults": {k: config.load()[k] for k in ("mode", "format", "type")}}
 
     @tool(description="The director's guide: workflow, the plan.json format (scene kinds, characters, dialogue, cameras, footage rules) and writing rules. "
@@ -178,13 +178,16 @@ def build() -> MCPServer:
 
     @tool(description="Roll the dice for a video (free): resolved settings plus the random shape (structure, a hand of angles/looks/hooks, cast "
                           "with voices, theme, music) and `script_usd`, about what writing the script will cost. With `idea`, `directed` says whether it "
-                          "reads as a finished script, which the writer then follows as written. `settings` overrides any setting, "
-                          "e.g. {\"aspect\": \"1:1\", \"max_cost\": 2}.")
-    def ezv_roll(type: str = "", format: str = "", mode: str = "", settings: dict | None = None, idea: str = "") -> dict:
+                          "reads as a finished script, which the writer then follows as written. With type auto (the default), `kind` is the type "
+                          "the idea's words and `files` (paths of the user's own pictures and videos) pick, and `why`; an empty `kind` means nothing "
+                          "tells, and the writer model picks it when it writes. `settings` overrides any setting, e.g. {\"aspect\": \"1:1\", \"max_cost\": 2}.")
+    def ezv_roll(type: str = "", format: str = "", mode: str = "", settings: dict | None = None, idea: str = "", files: list | None = None) -> dict:
         from . import writer
-        s = presets.resolve(mode or None, format or None, settings)
-        return {"settings": s, "dice": dice.roll(type or config.load()["type"], s), "script_usd": writer.script_usd(s, idea),
-                "directed": writer.directed(idea)}
+        t = type or config.load()["type"]
+        got, why = dice.pick(idea, writer.kinds_of(files)) if t == dice.AUTO else (t, "")
+        s = presets.resolve(mode or None, format or None, settings, kind=got or dice.FALLBACK)
+        return {"settings": s, "dice": dice.roll(got or dice.FALLBACK, s), "script_usd": writer.script_usd(s, idea),
+                "directed": writer.directed(idea), "kind": got or "", "why": why}
 
     @tool(description="Create a video folder with settings and dice, for you to write the plan yourself (then ezv_plan to save it). Free.")
     def ezv_new(slug: str, type: str = "", format: str = "", mode: str = "", settings: dict | None = None) -> dict:

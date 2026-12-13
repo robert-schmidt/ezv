@@ -1,5 +1,12 @@
 {
  "about": "a narrated documentary: real story, sourced facts, footage where it exists, AI reconstructions labelled",
+ "cues": [
+  "\\bdocumentar(y|ies)\\b",
+  "\\bhistor(y|ic|ical)\\b",
+  "\\b(biography|true story|real story|the life of|rise and fall)\\b",
+  "\\b(ancient|medieval|centur(y|ies)|empire|expedition|shipwreck)\\b",
+  "\\b(1[0-9]{3}|20[0-2][0-9])s?\\b"
+ ],
  "speakers": [
   1,
   1

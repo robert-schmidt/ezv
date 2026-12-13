@@ -1,5 +1,10 @@
 {
  "about": "a countdown or top-N list: fast, numbered, one item per beat",
+ "cues": [
+  "\\btop \\d+\\b",
+  "\\b(\\d+|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty) (\\w+ )?(things|ways|reasons|facts|mistakes|tips|tricks|signs|myths|places|foods|animals|habits|secrets|lessons|rules|hacks|books|films|movies|songs|inventions)\\b",
+  "\\b(countdown|ranked|ranking|listicle)\\b"
+ ],
  "kinds": {
   "card": 2,
   "image": 2,

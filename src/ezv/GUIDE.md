@@ -6,7 +6,8 @@ OpenRouter; the edit is rendered locally with Remotion. Each video is a folder: 
 ## Workflow
 
 1. **Pick the shape**: a *format* (where it plays), a *type* (what kind of video) and a *mode* (how much to spend).
-   `ezv options` lists them. Defaults come from `ezv init`.
+   `ezv options` lists them. Defaults come from `ezv init`. Type `auto` (the default) picks the type from the idea's words and
+   the author's own files: `transform` when they bring pictures or videos and name no other kind.
 2. **Write the plan**, either way:
    - `ezv script "idea" --type podcast --format short --mode low`: an LLM researches (web search in medium/high) and writes
      `plan.json` + `script.md` (the screenplay) + `research.md`, following this guide and the rolled dice. Costs cents.
@@ -79,7 +80,7 @@ a prompt for a generated image, or `{"scene": n, "text": "2-4 words"}`, built fr
 | show | what it is | needs | costs |
 |---|---|---|---|
 | `image` | a generated still, moved by the `camera` locally | `prompt` (or `file`, or `photo` = search an openly licensed photo) | ~$0.01-0.06 |
-| `video` | the still animated by an AI video model (image-to-video) | `prompt`, `action` (what moves) | $/s of the video model |
+| `video` | the still animated by an AI video model (image-to-video) | `prompt` (or `file`: your own picture is the first frame), `action` (what moves) | $/s of the video model |
 | `t2v` | an AI clip from text alone | `prompt` (+ `action`) | $/s |
 | `talk` | a character on screen speaking their line, lip-synced (mode medium/high) or their portrait animated (low) | `speaker` (a character), `say`, `prompt` (the shot) | lip-sync $/s |
 | `footage` | real, licensed footage | `query` (ezv searches open sources) or `src` / `file` + `credit` | free |
@@ -94,7 +95,9 @@ take), `transition` (cut, fade, slide, zoom, blur, flash, wipe, whip), `fx` (zoo
 of the scene), `credit` (a label chip, e.g. "AI reconstruction"), `lower` (`{"name", "role"}` lower-third), `text` on a scene that shows a
 picture (image, video, t2v, talk, footage: a few words set over it, such as the on-screen text a script asks for), `sfx` (a sound-effect
 prompt), `ref` (the number of an earlier scene whose still to draw this one after: for a recurring subject that is not a character,
-an animal, a machine, an organ), `sound` (true: keep the AI clip's own generated audio under the voice), `direction` (free notes for humans;
+an animal, a machine, an organ; or a scene showing your own picture, to draw the same people or things again with only what the
+prompt changes: older, elsewhere, another style), `sound` (true: keep the AI clip's own generated audio under the voice, or your
+own video's sound), `direction` (free notes for humans;
 ignored by the pipeline), `secs` (hold the picture at least this long), `redo` (a number: raise it to have this scene's picture, and
 the clip made from it, made once more from the same words; the earlier one stays in the cache).
 
@@ -136,8 +139,12 @@ list it in `cast`.
 - Or name it: `"src": {"yt": "<id>", "from": "1:02", "to": "1:06"}` (standard-licence YouTube: at most 5 s per source, credited),
   `{"url": "<direct file>", "from", "to", "licence": "CC BY 4.0"}`, or a list of these; `"file": "my-clip.mp4"`.
 - The author's own files: `ezv script "…" --use clip.mov --use photo.jpg` copies them into `mine/` and lists them in the plan's
-  `material`. A video is `{"show": "footage", "file": "mine/clip.mov", "start": 3}` (muted; `start` = seconds into it), a picture
-  `{"show": "image", "file": "mine/photo.jpg"}` with a `camera` move. Both are free and need no `credit`.
+  `material`. A video is `{"show": "footage", "file": "mine/clip.mov", "start": 3}` (`start` = seconds into it; muted unless
+  `"sound": true`), a picture `{"show": "image", "file": "mine/photo.jpg"}` with a `camera` move. Both are free and need no
+  `credit`. A picture can also be brought to life, `{"show": "video", "file": "mine/photo.jpg", "action": "…"}` (an AI clip
+  from it), or drawn again changed, `{"show": "image", "ref": <its scene>, "prompt": "the same two people, thirty years older"}`.
+  Draw every change from the picture itself, not from the last change, so faces do not drift. The people in your own pictures
+  never get a talk scene: ezv does not make them speak.
 - `ezv find "subject"` lists candidates with their licences; `ezv scout <youtube id>` shows every shot so `from`/`to` sit inside one.
 - Never ShareAlike, NonCommercial or NoDerivatives material.
 

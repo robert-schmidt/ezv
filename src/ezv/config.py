@@ -11,7 +11,7 @@ from pathlib import Path
 DEFAULTS = {
     "mode": "medium",           # low | medium | high
     "format": "short",          # short | tiktok | reel | youtube | landscape | square | portrait
-    "type": "explainer",        # a template name (ezv options types)
+    "type": "auto",             # a template name (ezv options types), or auto: picked from the idea's words and your files
     "workdir": "ezv-videos",
     "language": "English",
     "deny_models": [],          # model id prefixes never to use, e.g. ["google/"]
@@ -38,6 +38,8 @@ def path() -> Path:
 def load() -> dict:
     f = path()
     user = json.loads(f.read_text()) if f.is_file() else {}
+    if user.get("type") == "explainer" and "v" not in user:  # saved before 0.5, when every save wrote the then default: now auto
+        user["type"] = "auto"
     return DEFAULTS | user
 
 
@@ -46,7 +48,7 @@ def save(cfg: dict) -> Path:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name("config.json.part")
     tmp.touch(mode=0o600)
-    tmp.write_text(json.dumps(cfg, indent=2))
+    tmp.write_text(json.dumps(cfg | {"v": 2}, indent=2))
     tmp.chmod(0o600)
     tmp.rename(f)
     return f

@@ -1,5 +1,12 @@
 {
  "about": "how something works, one idea at a time, with diagrams, numbers and analogies",
+ "cues": [
+  "^\\W*(why|how (do|does|did|is|are|can|could|would)|what (is|are|makes|happens|if))\\b",
+  "\\bhow\\b.{1,40}\\bworks?\\b",
+  "\\bexplain(ed|er|s|ing)?\\b",
+  "\\bthe science (of|behind)\\b",
+  "\\bwhy\\b"
+ ],
  "kinds": {
   "image": 2,
   "video": 3,

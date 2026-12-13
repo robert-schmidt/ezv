@@ -51,13 +51,22 @@ AUTHOR = ("The text above is the author's own script or detailed brief. It wins 
 
 MATERIAL = {"video": (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"), "picture": (".jpg", ".jpeg", ".png", ".webp")}
 MINE = ("THE AUTHOR'S OWN MATERIAL, already in the video folder. Use every file, unless the text says otherwise, in the scene whose line speaks "
-        "of what it shows:\n{files}\n"
-        'A video is a scene {{"show": "footage", "file": "<its path>", "start": <seconds into it>}}: it plays without its own sound for as long '
-        "as the scene's line (or `secs`), so do not ask it for longer than it lasts; a long one can serve several scenes, each with its own "
-        '`start`. A picture is a scene {{"show": "image", "file": "<its path>"}} with a `camera` move and no `prompt`. Neither needs a '
-        "`credit`. You cannot see the files: go by their names and by what the text says they show. The line spoken over a file is about what "
-        "that file shows, so write that scene's line for it. Whatever a file shows is seen through the file: no generated picture, clip or "
-        "talking character of the same subject doing the same thing. What the material does not cover is made as usual.")
+        "of what it shows (with no words, where the text puts it):\n{files}\n"
+        "When the text says me, us, my dog or my shop, it means who and what these files show: never stand-ins of your own for them.\n"
+        'A video is a scene {{"show": "footage", "file": "<its path>", "start": <seconds into it>}}: it plays for as long as the scene\'s line '
+        "(or `secs`), so do not ask it for longer than it lasts; a long one can serve several scenes, each with its own `start`. It plays "
+        'without its own sound unless the scene has "sound": true (when the text asks for it, or someone in it speaks): then nothing is said over it.\n'
+        'A picture is shown as it is with {{"show": "image", "file": "<its path>"}}, a `camera` move and no `prompt`; brought to life with '
+        '{{"show": "video", "file": "<its path>", "action": "<the one thing that moves>"}} (it is the first frame of an AI clip); or changed: '
+        'a scene with "ref": <the number of the scene that shows the picture> and a `prompt` saying only what is different (older, younger, '
+        "elsewhere, another style) draws the same people or things again from it, as an image or a video. Someone or something from a "
+        "picture who appears in several scenes you write is a character whose `ref` is the picture's path.\n"
+        "The people in these files are the author's to show and to draw again from their pictures (the rule against depicting real people "
+        "is about anyone else), but they never speak: no talk scene of them. No file needs a `credit`. You cannot see the files: go by their "
+        "names and by what the text says they show. The line spoken over a file is about what that file shows. Whatever a file shows is "
+        "seen through the file: no generated picture, clip or talking character of the same subject doing the same thing, other than a "
+        "change drawn from it. What the material does not cover is made as usual.")
+KIND = "Which kind of video does this idea ask for? Answer with one name from this list and nothing else.\n{kinds}\n\nIDEA: {idea}"
 
 
 def look(f: Path) -> dict:
@@ -108,10 +117,39 @@ def slugify(text: str) -> str:
     return "-".join(s.split("-")[:6])[:48] or time.strftime("video-%Y%m%d-%H%M%S")
 
 
-def new(slug, type_name=None, fmt=None, mode=None, overrides=None, idea=None, seed=None, force=False):
-    """Create the video folder with resolved settings and rolled dice (the plan's empty skeleton)."""
+def kinds_of(files) -> list:
+    """picture or video for each of the author's files, by its name (what `auto` reads; `look` reads the file itself)"""
+    return [k for f in files or () for k, ext in MATERIAL.items() if Path(f).suffix.lower() in ext]
+
+
+def least(model_id) -> str:
+    """The least thinking a model allows: "none" where its listing offers it (it answers at once), else "low"."""
+    return "none" if "none" in ((api.model("text", model_id).get("reasoning") or {}).get("supported_efforts") or []) else "low"
+
+
+def kind(d, name, idea, files, st) -> tuple:
+    """The type to roll: as given; for `auto` the one the idea's words or the author's files name (dice.pick), else the one the writer
+    model names for the idea (a fraction of a cent), else the shipped default. → (type, why)"""
+    if name != dice.AUTO:
+        return name, ""
+    got, why = dice.pick(idea, files)
+    if got or not idea.strip() or not config.api_key():
+        return got or dice.FALLBACK, why or "the default"
+    names = [n for n in dice.names() if files or not dice.template(n).get("own")]
+    ask_ = KIND.format(kinds="\n".join(f"- {n}: {dice.template(n).get('about', '')}" for n in names), idea=idea[:4000])
+    try:
+        text = api.chat(d, st["llm"], [{"role": "user", "content": ask_}], st["max_cost"], est=0.01, what="kind", max_tokens=2000, effort=least(st["llm"]))
+    except RuntimeError as e:
+        print(f"  ! the kind was not picked ({str(e)[:80]}): {dice.FALLBACK}")
+        return dice.FALLBACK, "the default"
+    got = next((n for n in names if re.search(rf"\b{re.escape(n)}\b", text.lower())), None)
+    return got or dice.FALLBACK, "read from your words" if got else "the default"
+
+
+def new(slug, type_name=None, fmt=None, mode=None, overrides=None, idea=None, seed=None, force=False, files=()):
+    """Create the video folder with resolved settings and rolled dice (the plan's empty skeleton). `files`: the kinds of the author's
+    own files (kinds_of), which `auto` reads with the idea."""
     cfg = config.load()
-    type_name = type_name or cfg["type"]
     settings = presets.resolve(mode, fmt, overrides, cfg)
     d = config.video_dir(slug)
     f = d / "plan.json"
@@ -120,6 +158,10 @@ def new(slug, type_name=None, fmt=None, mode=None, overrides=None, idea=None, se
         if plan.get("scenes"):
             raise SystemExit(f"{f} already has scenes: pick another slug, or --force to start over")
     d.mkdir(parents=True, exist_ok=True)
+    type_name, why = kind(d, type_name or cfg["type"], idea or "", files, settings)
+    if why:
+        print(f"  kind: {type_name} ({why})")
+    settings = presets.resolve(mode, fmt, overrides, cfg, type_name)
     plan = {"slug": d.name, "idea": idea or "", "type": type_name, "settings": settings, "dice": dice.roll(type_name, settings, seed, cfg),
             "title": "", "description": "", "tags": [], "style": "", "characters": {}, "scenes": []}
     f.write_text(json.dumps(plan, indent=1, ensure_ascii=False))
@@ -235,9 +277,7 @@ def ask(d, plan, messages, what="script", est=0.06):
             if attempt == 2:
                 raise SystemExit(f"the writer ({st['llm']}) returned invalid JSON twice: {e}. Try --llm with another model.")
             print(f"  the {what} answer was not valid JSON ({str(e)[:60]}; {len(text)} characters): asking again")
-            effort = "low"
-            if not text.strip() and "none" in ((api.model("text", st["llm"]).get("reasoning") or {}).get("supported_efforts") or []):
-                effort = "none"  # it thought its whole allowance away: this time it answers without thinking first
+            effort = least(st["llm"]) if not text.strip() else "low"  # it thought its whole allowance away: this time it answers without thinking first
             if text.strip():  # an empty answer was cut off mid-thought: the same question again; anything else is shown its mistake
                 messages = messages + [{"role": "assistant", "content": text[:20000]},
                                        {"role": "user", "content": f"That was not valid JSON ({e}). Return your answer again, complete, as one valid JSON object."}]
@@ -439,7 +479,7 @@ def write(d, plan, idea, research_text=""):
 
 
 def script(idea, type_name=None, fmt=None, mode=None, overrides=None, slug=None, seed=None, force=False, use=None):
-    d, plan = new(slug or slugify(idea), type_name, fmt, mode, overrides, idea, seed, force)
+    d, plan = new(slug or slugify(idea), type_name, fmt, mode, overrides, idea, seed, force, kinds_of(use))
     if use:
         plan["material"] = bring(d, use)
         (d / "plan.json").write_text(json.dumps(plan, indent=1, ensure_ascii=False))
