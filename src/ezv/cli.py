@@ -116,10 +116,15 @@ def run(argv=None):
     x = sub.add_parser("script", help="idea → research → plan.json + script.md (LLM)")
     x.add_argument("idea", help="one line, a detailed brief or a finished script; @file reads it from a text file"), x.add_argument("--slug"), shape_args(x)
     x.add_argument("--force", action="store_true"), x.add_argument("--use", action="append", metavar="FILE", help=USE)
+    x.add_argument("--ask", action="store_true", help="read the idea and your files first and ask what is unclear, before anything is written (a cent or two)")
     x = sub.add_parser("make", help="idea → finished video (script + every stage)")
     x.add_argument("idea", nargs="?", help="as for `script`; @file reads it from a text file"), x.add_argument("--slug"), shape_args(x)
     x.add_argument("--force", action="store_true"), x.add_argument("--use", action="append", metavar="FILE", help=USE)
     x.add_argument("--preview", action="store_true", help="stop at a half-resolution preview instead of the final render")
+    x.add_argument("--ask", action="store_true", help="read the idea and your files first and ask what is unclear, before anything is written (a cent or two)")
+    x = sub.add_parser("answer", help="answer the questions a video asked (--ask), then write its script (and make it, if it was `make`)")
+    x.add_argument("slug"), x.add_argument("answers", nargs="?", help='JSON: {"1": "an option", "2": ["two", "options"], "more": "anything else"}, '
+                                                                     "or @file; default: the video's answers.json, else asked here")
     x = sub.add_parser("run", help=f"run stages of a video: {', '.join(engine.ORDER)}, preview (default: all)")
     x.add_argument("slug"), x.add_argument("stages", nargs="*")
     x = sub.add_parser("check", help="validate a plan, estimate cost")
@@ -174,13 +179,34 @@ def run(argv=None):
         print(f"✓ {d / 'plan.json'}: fill in title, style, characters, scenes (ezv guide), then `ezv check {a.slug}`")
     elif a.cmd == "script":
         from . import writer
-        d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use)
+        d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use, a.ask)
+        if ok is None:
+            sys.exit(0)  # questions wait for answers
         print(f"next: `ezv run {d.name}`" if ok else f"fix the ✗ lines in {d / 'plan.json'}, then `ezv check {d.name}`")
         sys.exit(0 if ok else 1)
+    elif a.cmd == "answer":
+        from . import writer
+        d = config.video_dir(a.slug)
+        if not (d / "ask.json").exists():
+            sys.exit(f"{d.name} asked no questions (`ezv script \"idea\" --ask` asks them)")
+        then = json.loads((d / "ask.json").read_text()).get("then", "script")
+        src = a.answers or (f"@{d / 'answers.json'}" if (d / "answers.json").exists() else None)
+        given = json.loads(idea_of(src)) if src else writer.prompt(json.loads((d / "ask.json").read_text())["questions"])
+        d, ok = writer.answer(d, given)
+        if not ok:
+            sys.exit(f"the plan needs fixing first: {d / 'plan.json'} (then `ezv check {d.name}`)")
+        if then == "script":
+            print(f"next: `ezv run {d.name}`")
+        else:
+            engine.run(d, engine.load(d), [s for s in engine.ORDER if s not in ("render", "cutdowns")] + ["preview"] if then == "preview" else None)
+            print(f"done: {d / 'out'}")
     elif a.cmd == "make":
         from . import writer
         if a.idea:
-            d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use)
+            d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use, a.ask,
+                                  "preview" if a.preview else "make")
+            if ok is None:
+                sys.exit(0)  # questions wait for answers: `ezv answer` makes the video then
             if not ok:
                 sys.exit(f"the plan needs fixing first: {d / 'plan.json'} (then `ezv run {d.name}`)")
         elif a.slug:

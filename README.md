@@ -92,7 +92,9 @@ Update with `uv tool upgrade ezv-video`. Remove with `uv tool uninstall ezv-vide
 
 For people who would rather not type commands: your videos on the left, one video's story on the right. Type the idea (one
 line is enough; a long brief or a script you already wrote can be pasted or dropped in as a text file), read the script and
-the price, press Make. Change it afterwards in plain words, or scene by scene, and pay only for what changed.
+the price, press Make. Tick "Ask me questions first" and ezv reads your words and looks at your pictures and videos before it
+writes, then asks about what is unclear: pick an option, or say it in your own words. Change it afterwards in plain words, or
+scene by scene, and pay only for what changed.
 There is no ezv account, and the key stays on your computer.
 
 **Download:** the [latest release](https://github.com/robert-schmidt/ezv/releases/latest) has a `.dmg` for Apple silicon and
@@ -260,6 +262,8 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 |---|---|---|
 | `ezv make "<idea>" [shape]` | script + every stage → finished video (`--preview` stops at a half-size preview). The idea is one line, a brief, or a whole script; `@brief.md` reads it from a file | budget |
 | `ezv script "<idea>" [shape]` | research + plan.json + script.md, then a check | cents |
+| `ezv script "<idea>" --ask` | first reads the idea and looks at your files, asks what is unclear (options, or your own words), then writes | a cent or two more |
+| `ezv answer <slug> ['<json>']` | answers those questions when they were asked by a background job (the app, an agent); then writes (and makes, after `make --ask`) | as `script` |
 | `ezv new <slug> [shape]` | an empty plan with settings and dice, to write yourself | free |
 | `ezv check <slug>` | validate the plan, estimate the cost and what is left to pay, show the balance | free |
 | `ezv revise <slug> "<change>"` | change a written plan by asking in words; scenes it leaves alone stay cached | under a cent, usually |

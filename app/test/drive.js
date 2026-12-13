@@ -89,6 +89,23 @@ module.exports = async (win, app, asked) => {
     ok(true, 'a key is saved through ezv init');
     ok((await needs('.miss')).includes('does not accept the key'), 'a key OpenRouter refuses is named in the same list');
 
+    // a video whose first read asked questions: answered here, and the answers reach the plan before a word is written
+    await click('#videos [data-slug=asked]');
+    await until('the questions', `document.querySelector('#answers fieldset')`, 30000);
+    ok(/Waiting for your answers/.test(await text('#videos [data-slug=asked]')) && await js(`return document.querySelectorAll('#answers fieldset').length === 2 && document.querySelector('[name=q0]').checked && !document.querySelector('.block.bad')`),
+      `a video waiting for answers says so, and shows each question with the likeliest answer ticked: ${await text('#answers legend')}`);
+    await js(`const f = document.querySelector('#answers'); f.own0.value = 'For my nephew, who is six'; f.own0.dispatchEvent(new Event('input', { bubbles: true }));
+      f.querySelectorAll('[name=q1]')[0].click(); f.querySelectorAll('[name=q1]')[2].click(); f.more.value = 'End on the octopus waving.'`);
+    ok(await js(`return ![...document.querySelectorAll('[name=q0]')].some((x) => x.checked)`), 'their own words replace the options');
+    await shot('5a-questions');
+    const n0 = asked.length;
+    await js(`document.querySelector('#answers').requestSubmit()`);
+    await until('the answers to reach the plan', `(await ezv.tool('ezv_plan', { slug: 'asked' }).catch(() => null))?.answers?.length === 3`, 60000);
+    const qa = await js(`return (await ezv.tool('ezv_plan', { slug: 'asked' })).answers.map((x) => x.answer).join(' | ')`);
+    ok(/^Write the script for (under|about) \$/.test(asked[n0]?.message) && qa === 'For my nephew, who is six | The three hearts; Swimming | End on the octopus waving.',
+      `answering says the script's price first, and every answer reaches the plan: ${qa}`);
+    await until('the writer to stop at the refused key', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 120000);
+
     await click('#videos [data-slug=draft]');
     await until('the price of a video that has only a script', `document.querySelector('#estimate .price b')`, 60000);
     ok(/OpenRouter credit/.test(await text('#estimate .from')), `the price says where the money comes from: ${await text('#estimate .price')}. ${(await text('#estimate .from')).replace(/\s+/g, ' ').trim()}`);
@@ -190,6 +207,11 @@ module.exports = async (win, app, asked) => {
     await type('How to repot an orchid');
     await until('the kind to be picked from the words', `/^Auto: Tutorial, from “How to”/.test(document.querySelector('#about span').textContent)`);
     ok(true, `the kind is picked from the words, free, before anything is paid: ${(await text('#about span')).slice(0, 64)}`);
+    const tick = (on) => js(`const t = document.querySelector('#idea [name=ask]'); t.checked = ${on}; t.dispatchEvent(new Event('change', { bubbles: true }))`);
+    await tick(true);
+    await until('the price of reading it first', `/^Reading it first costs/.test(document.querySelector('#scriptcost').textContent)`);
+    ok(true, `asking questions first is a tick box, and its price is said: ${await text('#scriptcost')}`);
+    await tick(false);
     const small = await js(`return document.querySelector('#idea textarea').clientHeight`);
     const cheap = await text('#scriptcost');
     await type(SCRIPT);
@@ -222,7 +244,8 @@ module.exports = async (win, app, asked) => {
       `a video and a picture are told apart, with the video's length: ${await js(`return [...document.querySelectorAll('#files .s')].map((x) => x.textContent).join(' / ')`)}`);
     await until('the note on the material', `/does not look inside them/.test(document.querySelector('#reads').textContent)`);
     ok(/what each one shows/.test(await js(`return document.querySelector('#idea textarea').placeholder`)), 'and the box says what happens to them and what to write');
-    ok(/^Auto: Transform, because you added your own pictures and videos/.test(await text('#about span')) && await js(`return document.querySelectorAll('#ideas [data-add]').length === 6`),
+    await until('the kind to follow the files', `/^Auto: Transform, because you added your own pictures and videos/.test(document.querySelector('#about span').textContent)`);
+    ok(await js(`return document.querySelectorAll('#ideas [data-add]').length === 6`),
       `with files of their own the kind is Transform, and what people make from them is offered: ${(await text('#about span')).slice(0, 72)}`);
     await type('A day with the octopus. My clip is the octopus swimming; my photo is its portrait.');
     await click('#ideas [data-add]');

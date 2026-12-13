@@ -631,3 +631,42 @@ def test_the_kind_is_picked_from_the_words_and_your_own_files(home, monkeypatch)
     assert config.load()["type"] == "auto"
     config.save(config.load() | {"type": "explainer"})  # chosen since: kept
     assert config.load()["type"] == "explainer"
+
+
+def test_questions_first_then_the_answers_shape_the_script(home, tmp_path, monkeypatch):
+    """--ask: the writer model reads the idea and looks at the files, asks what is unclear, and the answers go into the plan."""
+    from ezv import mcp_server
+    (tmp_path / "us.jpg").write_bytes(b"x")
+    monkeypatch.setattr(writer, "look", lambda f: {"kind": "picture", "w": 1600, "h": 981})
+    monkeypatch.setattr(writer, "glance", lambda d, m: "data:image/jpeg;base64,eA==")
+    monkeypatch.setattr(api, "model", lambda kind, mid: {"architecture": {"input_modalities": ["text", "image"]}})
+    sent = []
+    read = {"understood": "You two, growing older together, to music.", "files": {"mine/us.jpg": "a couple in their thirties on a beach at dusk"},
+            "kind": "transform", "questions": [
+                {"ask": "What should it be?", "options": [{"label": "You two growing older, set to music", "kind": "transform"},
+                                                         {"label": "A short story starring you two", "kind": "story"}, {"label": "x", "kind": "nonsense"}]},
+                {"ask": "How old at the end?", "options": ["Seventy", "Ninety"]}, {"no": "question"}]}
+    monkeypatch.setattr(api, "chat", lambda d, m, msgs, cap, **k: sent.append(msgs) or json.dumps(read))
+    monkeypatch.setattr(writer.sys.stdin, "isatty", lambda: False)
+    d, ok = writer.script("make us grow older together", "auto", "short", "low", slug="us", use=[tmp_path / "us.jpg"], ask=True, then="make")
+    assert ok is None and json.loads((d / "status.json").read_text())["stage"] == "questions"
+    assert [c["type"] for c in sent[0][0]["content"]] == ["text", "image_url"]  # it looked at the picture
+    a = json.loads((d / "ask.json").read_text())
+    assert [len(q["options"]) for q in a["questions"]] == [3, 2] and "kind" not in a["questions"][0]["options"][2]  # a made-up kind is dropped
+    assert json.loads((d / "plan.json").read_text())["material"][0]["about"].startswith("a couple")
+    st = mcp_server.status("us")
+    assert st["error"] is None and st["questions"]["then"] == "make" and st["questions"]["understood"].startswith("You two")
+
+    monkeypatch.setattr(writer, "write", lambda d, plan, idea, research_text="": "written")
+    d, ok = writer.answer(d, {"1": "A short story starring you two", "2": "Ninety", "more": "Our dog Pip is in it too."})
+    plan = json.loads((d / "plan.json").read_text())
+    assert ok == "written" and plan["type"] == plan["dice"]["type"] == "story"  # the answer settled the kind, before a word was written
+    assert plan["material"][0]["about"] and [x["answer"] for x in plan["answers"]] == ["A short story starring you two", "Ninety", "Our dog Pip is in it too."]
+    b = writer.brief(plan, plan["idea"], "")
+    assert "THE AUTHOR'S ANSWERS" in b and "How old at the end? Ninety" in b and "Seen: a couple in their thirties" in b
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "file": "mine/us.jpg", "secs": 2}]}
+    assert "## Your answers" in writer.screenplay(plan) and "**Ninety**" in writer.screenplay(plan)
+    writer.keep(d, plan | {"type": "transform", "scenes": [{"show": "image", "file": "mine/us.jpg", "secs": 2, "chapter": "Then"}]}, undo=False)
+    assert "chapter" not in json.loads((d / "plan.json").read_text())["scenes"][0]  # no chapters in music over your own pictures
+    assert mcp_server.status("us")["questions"] is None  # answered: nothing waits any more
+    assert writer.read_usd({"llm": "x"}, "an idea", 2) > writer.read_usd({"llm": "x"}, "an idea", 0)

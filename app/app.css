@@ -53,6 +53,7 @@ details[open] > summary { margin-bottom: 8px; }
 .vid .s.run { color: var(--amber); }
 .vid .s.run::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--amber); animation: pulse 1.2s ease-in-out infinite; }
 .vid .s.bad { color: var(--bad); }
+.vid .s.wait { color: var(--amber); }
 #videos .empty { color: var(--mute); padding: 8px 10px; font-size: 13px; }
 #side footer { display: flex; flex-wrap: wrap; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px; }
 #side footer button.on { color: var(--text); background: var(--raise); }
@@ -124,6 +125,13 @@ details[open] > summary { margin-bottom: 8px; }
 .scene > div { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .tick { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .tick > * { font-size: 13px; color: var(--mute); }
+.tick.ask { margin-top: -4px; }
+#answers { display: grid; gap: 14px; }
+#answers fieldset { display: grid; gap: 8px; margin: 0; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 14px; min-width: 0; }
+#answers legend { padding: 0 6px; font-weight: 600; }
+.opt { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+#answers fieldset > input, .extra textarea { width: 100%; margin-top: 2px; }
+.extra { display: grid; gap: 6px; color: var(--mute); font-size: 13px; }
 .end span { display: flex; }
 #post details { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
 #post details[open] { display: grid; gap: 12px; padding-bottom: 14px; }

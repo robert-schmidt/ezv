@@ -17,6 +17,14 @@ fs.cpSync(video, path.join(tmp, 'videos', 'octopus'), { recursive: true, preserv
 fs.rmSync(path.join(tmp, 'videos', 'octopus', 'job.json'), { force: true });
 fs.mkdirSync(path.join(tmp, 'videos', 'draft'));  // a second video with a script and nothing made yet: the state after "Write the script"
 for (const f of ['plan.json', 'script.md']) fs.copyFileSync(path.join(video, f), path.join(tmp, 'videos', 'draft', f));
+const asked = path.join(tmp, 'videos', 'asked'), was = JSON.parse(fs.readFileSync(path.join(video, 'plan.json')));  // a third: its first read asked questions
+fs.mkdirSync(asked);
+fs.writeFileSync(path.join(asked, 'plan.json'), JSON.stringify({ slug: 'asked', idea: 'Why octopuses have three hearts', type: was.type, settings: was.settings, dice: was.dice, title: '', scenes: [] }));
+fs.writeFileSync(path.join(asked, 'status.json'), JSON.stringify({ stage: 'questions' }));
+fs.writeFileSync(path.join(asked, 'ask.json'), JSON.stringify({ understood: 'A short explainer on why an octopus needs three hearts.', files: {}, kind: null, then: 'script', script_usd: 0.004,
+  shape: { auto: false, format: was.settings.format, mode: was.settings.mode, overrides: null },
+  questions: [{ ask: 'Who is it for?', options: [{ label: 'Curious adults' }, { label: 'Children' }], multi: false },
+    { ask: 'Which of these should it show?', options: [{ label: 'The three hearts' }, { label: 'The blue blood' }, { label: 'Swimming' }], multi: true }] }));
 fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), JSON.stringify({ workdir: path.join(tmp, 'videos') }));
 const env = { ...process.env, EZV_APP_DATA: path.join(tmp, 'data'), EZV_HOME: path.join(tmp, 'home'), EZV_APP_DRIVE: path.join(here, 'drive.js'), EZV_APP_SHOTS: shots };
 delete env.OPENROUTER_API_KEY;  // never a real key in this test

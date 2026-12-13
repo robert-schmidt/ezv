@@ -551,7 +551,7 @@ def check(d, plan, online=True) -> bool:
     avg = secs / max(len(sc), 1)
     if avg > (6 if st["aspect"] in ("9:16", "4:5") else 9):
         warns.append(f"scenes average {avg:.1f} s: cut more often so the picture keeps changing")
-    if sc and sc[0].get("show") not in MOVING + ("card", "title"):
+    if sc and sc[0].get("show") not in MOVING + ("card", "title") and not sc[0].get("file"):  # the author's own picture may open it
         warns.append("scene 0 is a still: open on motion (video, t2v, footage) so the first second moves")
     # script lints
     meta = json.dumps({k: v for k, v in plan.items() if k not in ("scenes", "dice", "settings", "revision")})

@@ -12,6 +12,9 @@ the same instructions.
   or a finished script (`@file` reads it from a text file): a script is followed as written, not rewritten. `--use <file>` (repeatable)
   builds on the user's own videos and pictures: say in the idea what each one shows and what to do with it (show it, bring it
   to life, make the people older, keep a video's sound). Showing them is free; bringing to life and changing are paid like any clip or still.
+- Unclear request: `ezv script "<idea>" --ask` (or `make --ask`) reads it and the files first and stops with questions in
+  `ezv-videos/<slug>/ask.json`: put them to the user as offered (their own words always allowed), then
+  `ezv answer <slug> '{"1": "<label>", "2": ["<label>", "<label>"], "more": "<anything else>"}'`.
 - Careful: `ezv script "<idea>" …` → read `ezv-videos/<slug>/script.md` (the argument first, then the scenes) → edit `plan.json` → `ezv check <slug>` (shows the
   cost estimate: tell the user before medium/high runs) → `ezv run <slug> voice images` → look at `out/stills.jpg` → `ezv run <slug>`.
 - Changing a video that exists: `ezv revise <slug> "<what to change>"` (or edit `plan.json`), then `ezv check <slug>`: `left to pay`

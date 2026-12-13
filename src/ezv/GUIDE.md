@@ -11,6 +11,9 @@ OpenRouter; the edit is rendered locally with Remotion. Each video is a folder: 
 2. **Write the plan**, either way:
    - `ezv script "idea" --type podcast --format short --mode low`: an LLM researches (web search in medium/high) and writes
      `plan.json` + `script.md` (the screenplay) + `research.md`, following this guide and the rolled dice. Costs cents.
+   - `--ask` first: the writer model reads the idea, looks at the author's files, and asks what it would otherwise guess (at most
+     four questions with options). In a terminal it asks there; a background job stops and `ezv answer <slug>` continues. The
+     answers land in the plan's `answers`, which settle what the idea left open.
    - Or write `plan.json` yourself: `ezv new <slug> --type … --format … --mode …` creates the folder with resolved `settings`
      and `dice`; fill in `logic`, `beats`, `title`, `style`, `characters`, `places`, `scenes`, then read it as the editor would (below).
 3. **Check**: `ezv check <slug>`: validation, the outline, length, moving share, cost estimate vs budget, script and frame lints. Fix every ✗.

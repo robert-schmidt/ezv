@@ -58,6 +58,7 @@
  "guide": "Transform: the author's own pictures and videos are the video. Do what the idea asks with them, in its order, and nothing more: no plot, characters or places of your own, and no words unless the idea asks for them (a scene without words has `secs`, and the music carries it). Bring a picture to life with {\"show\": \"video\", \"file\", \"action\"}. Show a change (older, younger, another season, another style) with a scene drawn after the picture: {\"show\": \"video\" or \"image\", \"ref\": the number of the scene that shows the file, \"prompt\": the same people or things and only what is different}. Draw every change after the author's own picture, never after the last change, so faces do not drift. Open on the picture as it is. 'logic' and 'beats' are the steps of the change.",
  "rules": [
   "The people in the author's own pictures are only ever drawn after those pictures, never invented, and never speak (no talk scene).",
+  "Unless the author asks for words on screen, there are none: no `text`, no `chapter`, no `outro`.",
   "No real brand logos in generated images."
  ]
 }

@@ -125,7 +125,7 @@ async function refreshList() {
 function renderSide() {
   const rows = [...(S.pending ? [{ slug: S.pending.slug, title: short(S.pending.idea), running: true }] : []), ...S.videos];
   $('#videos').innerHTML = rows.map((v) => {
-    const state = v.running ? ['Working', 'run'] : v.error ? ['Stopped', 'bad'] : v.stage === 'done' ? [money(v.spent_usd), ''] : ['Script ready', ''];
+    const state = v.running ? ['Working', 'run'] : v.error ? ['Stopped', 'bad'] : v.stage === 'done' ? [money(v.spent_usd), ''] : v.stage === 'questions' ? ['Waiting for your answers', 'wait'] : ['Script ready', ''];
     return `<button class="vid${S.view === 'video' && S.slug === v.slug ? ' on' : ''}" data-slug="${esc(v.slug)}" title="${esc(v.title || v.slug)}">
       ${v.thumb ? `<img src="${esc(media(v.slug, v.thumb))}" alt="" loading="lazy">` : '<i></i>'}
       <span class="t">${esc(v.title || v.slug)}</span><span class="s ${state[1]}">${state[0]}</span></button>`;
@@ -163,6 +163,7 @@ function renderNew() {
         <label>Spend at most, $<input name="max_cost" type="number" min="0.05" step="0.05" value="${esc(d.max_cost || '')}"></label>
       </div>
       <p class="about" id="about"></p>` : ''}
+      ${o && cli(0, 5) ? `<label class="tick ask"><input type="checkbox" name="ask"${localStorage.getItem('ask') === '1' ? ' checked' : ''}> <span>Ask me questions first: ezv reads your words and files, and asks about what is unclear before it writes</span></label>` : ''}
       <div class="go">
         <button class="primary" name="go" value="script" title="Ctrl/⌘ Enter" ${miss.length ? 'disabled' : ''}>Write the script</button>
         <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
@@ -248,8 +249,9 @@ async function shape() {
   const f = $('#idea'), o = S.options, n = shape.n = (shape.n || 0) + 1;
   if (!f?.mode) return;
   for (const k of ['idea', 'type', 'format', 'mode', 'length', 'max_cost']) S.draft[k] = f[k].value;
-  $('#about').innerHTML = [o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(t)}</span>`).join('');
-  const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0, auto = f.type.value === 'auto';
+  const auto = f.type.value === 'auto', was = $('#about span')?.textContent || '';  // the last pick stays up until the new one is in
+  $('#about').innerHTML = [auto && was.startsWith('Auto:') ? was : o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(t)}</span>`).join('');
+  const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0;
   const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}),
     ...(cli(0, 5) ? { files: S.draft.files.map((x) => x.path) } : {}) }).catch(() => null);
   if (r && $('#idea') === f && n === shape.n) {
@@ -261,7 +263,8 @@ async function shape() {
     f.length.placeholder = r.directed ? 'as written' : `${r.settings.length}`;
     f.max_cost.placeholder = Number(r.settings.max_cost).toFixed(2);
     S.draft.script_usd = r.script_usd;
-    $('#scriptcost').textContent = `The script costs ${about(r.script_usd)}.`;
+    S.draft.read_usd = r.read_usd;
+    $('#scriptcost').textContent = f.ask?.checked ? `Reading it first costs ${about(r.read_usd)}; the script, written after you answer, ${about(r.script_usd)}.` : `The script costs ${about(r.script_usd)}.`;
   }
 }
 
@@ -274,13 +277,14 @@ async function start(kind) {
   const base = idea.toLowerCase().normalize('NFKD').replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 48).replace(/-+$/, '') || 'video';
   let slug = base;
   for (let n = 2; S.videos.some((v) => v.slug === slug); n++) slug = `${base}-${n}`;  // the same idea twice is two videos
-  const limit = money(f.max_cost.value || f.max_cost.placeholder);
-  if (kind === 'make' ? !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your OpenRouter credit without asking again. To see the script and the price first, write the script instead.`, 'Make it'))
+  const limit = money(f.max_cost.value || f.max_cost.placeholder), ask = !!f.ask?.checked;
+  if (ask ? !(await pay(S.draft.read_usd, 'Read it first', 'ezv reads your words and files and asks about what is unclear. Nothing else is spent before you answer, and the next step says its price.'))
+    : kind === 'make' ? !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your OpenRouter credit without asking again. To see the script and the price first, write the script instead.`, 'Make it'))
     : !(await pay(S.draft.script_usd, 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))) return;
   S.busy = true;
   try {
     const files = S.draft.files.map((x) => x.path);
-    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0, ...(files.length ? { files } : {}) });
+    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0, ...(files.length ? { files } : {}), ...(ask ? { ask } : {}) });
     S.pending = { slug, idea };
     S.draft.files.forEach((x) => URL.revokeObjectURL(x.url));
     S.draft = {};
@@ -337,7 +341,8 @@ function renderVideo() {
     ${idea.length > 420 || idea.split('\n').length > 6 ? '<p class="row more"><button class="quiet" data-act="said">Show all of it</button></p>' : ''}
     ${plan?.material?.length ? `<p class="mine" aria-label="Your own material">${plan.material.map((m) => (m.kind === 'video'
       ? `<video src="${esc(media(st.slug, m.file))}#t=0.1" preload="metadata" muted title="${esc(m.file.slice(5))}"></video>`
-      : `<img src="${esc(media(st.slug, m.file))}" alt="" title="${esc(m.file.slice(5))}">`)).join('')}</p>` : ''}
+      : `<img src="${esc(media(st.slug, m.file))}" alt="${esc(m.about || '')}" title="${esc(m.file.slice(5))}${m.about ? `: ${esc(m.about)}` : ''}">`)).join('')}</p>` : ''}
+    ${st.questions && !st.running ? asking(st.questions) : ''}
     ${script ? `<section class="block"><h2>The script</h2>
       <div class="page clipped" id="page">${screenplay(script)}</div>
       <p class="row"><button class="quiet" data-act="unclip">Read the whole script</button></p>
@@ -361,7 +366,7 @@ function renderVideo() {
     <section class="block" id="scenes" hidden></section>
     <section class="block" id="estimate" hidden></section>
     <section class="block" id="progress" hidden></section>
-    ${!st.running && !has ? `<section class="block bad"><h2>The script was not written</h2>
+    ${!st.running && !has && !st.questions ? `<section class="block bad"><h2>The script was not written</h2>
       ${plain(st.error)}<pre>${esc(st.error || 'Nothing was logged.')}</pre>
       <p class="row"><button data-act="again">Start again</button><button class="quiet" data-act="trash">Delete</button></p></section>` : ''}
     ${st.error && has && !st.running ? `<section class="block bad"><h2>${st.error === 'stopped' ? 'Stopped' : st.job === 'revise' ? 'The change was not made' : 'It stopped before the end'}</h2>
@@ -372,6 +377,36 @@ function renderVideo() {
   </div>`;
   renderProgress();
   main.scrollTop = main.scrollHeight;
+}
+
+// what the first read made of the idea and the files, and what it asks: an option is picked for each (the likeliest is ticked), the
+// person's own words replace it, and anything else they add goes along. The next step says its price before it runs.
+function asking(q) {
+  return `<section class="block" id="ask"><h2>Before the script</h2>
+    ${q.understood ? `<p>${esc(q.understood)}</p>` : ''}
+    <form id="answers">
+      ${q.questions.map((x, i) => `<fieldset><legend>${esc(x.ask)}</legend>
+        ${x.options.map((o, j) => `<label class="opt"><input type="${x.multi ? 'checkbox' : 'radio'}" name="q${i}" value="${esc(o.label)}"${!x.multi && !j ? ' checked' : ''}> ${esc(o.label)}</label>`).join('')}
+        <input name="own${i}" placeholder="Or say it in your own words" aria-label="${esc(x.ask)} In your own words">
+      </fieldset>`).join('')}
+      <label class="extra">Anything else to add?<textarea name="more" rows="2" placeholder="Optional"></textarea></label>
+      <p class="row"><button class="primary">${q.then === 'script' ? 'Write the script' : 'Make the video'}</button></p>
+      <p class="hint">${q.then === 'script' ? `The script costs ${about(q.script_usd)}. You read it, and see the price of the video, before anything else is spent.`
+        : 'The script is written and the whole video made in one go, up to the spending limit.'}</p>
+    </form></section>`;
+}
+async function answerQuestions(f) {
+  const q = S.v.st.questions, answers = {};
+  q.questions.forEach((x, i) => {
+    const own = f[`own${i}`].value.trim(), picked = [...f.querySelectorAll(`[name=q${i}]:checked`)].map((e) => e.value);
+    if (own || picked.length) answers[i + 1] = own || (x.multi ? picked : picked[0]);
+  });
+  if (f.more.value.trim()) answers.more = f.more.value.trim();
+  const limit = money(S.v.plan?.settings?.max_cost);
+  if (q.then === 'script' ? !(await pay(q.script_usd, 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))
+    : !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your OpenRouter credit without asking again.`, 'Make it'))) return;
+  await tool('ezv_answer', { slug: S.slug, answers, wait_seconds: 0 });
+  refreshVideo(true);
 }
 
 // the parts that change while a job runs
@@ -386,7 +421,7 @@ function renderProgress() {
   if (!st.running) return;
   const now = has ? Math.max(1, STEPS.findIndex(([, stages]) => stages.includes(st.stage))) : 0;
   const mins = st.started ? Math.max(0, Math.round((Date.now() - new Date(st.started.replace(' ', 'T'))) / 60000)) : null;
-  p.innerHTML = `<h2>${st.job === 'revise' ? 'Rewriting the script' : has ? 'Making the video' : 'Writing the script'}</h2>
+  p.innerHTML = `<h2>${st.job === 'revise' ? 'Rewriting the script' : st.stage === 'reading' ? 'Reading your idea' : has ? 'Making the video' : 'Writing the script'}</h2>
     ${st.job === 'revise' ? '' : `<ol class="strip">${STEPS.map(([name], i) => `<li class="${i < now ? 'done' : i === now ? 'now' : ''}"${i === now ? ' aria-current="step"' : ''}>${name}</li>`).join('')}</ol>`}
     <p class="live">${esc(lines.filter((l) => !/^\s*!/.test(l)).pop() || 'Starting')}</p>
     <p class="from">${mins === null ? '' : mins < 1 ? 'Started just now. ' : `Running for ${mins} min. `}It carries on while you look at other videos.</p>
@@ -663,6 +698,7 @@ document.addEventListener('submit', async (e) => {
     await tool('ezv_revise', { slug: S.slug, change, wait_seconds: 0 });
     refreshVideo();
   } else if (f.id === 'edit') saveScenes(f).catch(() => {});
+  else if (f.id === 'answers') answerQuestions(f).catch(() => {});
   else if (f.id === 'key') {
     const r = await ezv.setKey(f.key.value);
     f.key.value = '';
@@ -677,6 +713,8 @@ document.addEventListener('submit', async (e) => {
 document.addEventListener('change', async (e) => {
   const f = e.target.form;
   if (e.target.id === 'pick') { await take(e.target.files); e.target.value = ''; return; }
+  if (f?.id === 'answers' && /^q\d/.test(e.target.name)) f[`own${e.target.name.slice(1)}`].value = '';  // an option picked: their words for it are dropped
+  if (e.target.name === 'ask' && f?.id === 'idea') localStorage.setItem('ask', e.target.checked ? '1' : '0');
   if (f?.id === 'idea' && e.target.name === 'format') { S.draft.shaped = true; S.draft.suited = ''; }  // their choice now, not the material's
   if (f?.id === 'idea') shape();
   if (f?.id === 'defaults') {
@@ -687,6 +725,8 @@ document.addEventListener('change', async (e) => {
   }
 });
 document.addEventListener('input', (e) => {
+  const own = e.target.form?.id === 'answers' && /^own(\d+)$/.exec(e.target.name);
+  if (own && e.target.value.trim()) e.target.form.querySelectorAll(`[name=q${own[1]}]`).forEach((x) => { x.checked = false; });  // their own words replace the options
   if (e.target.form?.id !== 'idea') return;
   S.draft[e.target.name] = e.target.value;
   if (e.target.name === 'idea') { clearTimeout(shape.t); shape.t = setTimeout(shape, 500); }
