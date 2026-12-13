@@ -15,7 +15,7 @@ const STEPS = [['Script', ['script']], ['Footage', ['check', 'sources', 'footage
 const ASPECT = { '9:16': 'tall', '4:5': 'tall', '16:9': 'wide', '1:1': 'square' };
 const IDEAS = ['Why octopuses have three hearts', 'A lighthouse keeper and her stubborn cat ride out a storm', 'Three mistakes people make brewing coffee at home'];
 // what people make from a picture or a video of their own; a click adds it to what they typed (what the file shows stays)
-const OWN = { picture: ['Bring it to life', 'Make them grow older, with music', 'Tell a short story with it'],
+const OWN = { music: [], picture: ['Bring it to life', 'Make them grow older, with music', 'Tell a short story with it'],
   video: ['Keep its own sound and add music', 'Add a title and music', 'Tell what happens in it, in a voice-over'] };
 const NEEDS = [  // [doctor keys, name, what it is for, fix name]
   [['ffmpeg', 'ffprobe'], 'ffmpeg', 'cuts, mixes and encodes the video', 'ffmpeg'],
@@ -60,7 +60,7 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
-const NEEDS_CLI = [0, 5, 0];  // the command line this version of the app was made for; an older one still works, with less
+const NEEDS_CLI = [0, 6, 0];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {
@@ -156,7 +156,7 @@ function renderNew() {
       <textarea name="idea" rows="3" placeholder="One line is enough, but you can use complex prompts too." required ${miss.length ? 'disabled' : 'autofocus'}>${esc(d.idea || '')}</textarea>
       <ul class="files" id="files"></ul>
       <p class="hint" id="reads">${READS}</p>
-      <input type="file" id="pick" multiple accept="video/*,image/jpeg,image/png,image/webp,.txt,.md" hidden>
+      <input type="file" id="pick" multiple accept="video/*,image/jpeg,image/png,image/webp,audio/*,.txt,.md" hidden>
       ${o ? `<div class="shape">
         ${pick('type', o.types, 'Kind')}${pick('format', o.formats, 'Shape')}${pick('mode', o.modes, 'Quality')}
         <label>Length, seconds<input name="length" type="number" min="8" max="1200" step="1" value="${esc(d.length || '')}"></label>
@@ -167,7 +167,7 @@ function renderNew() {
       <div class="go">
         <button class="primary" name="go" value="script" title="Ctrl/⌘ Enter" ${miss.length ? 'disabled' : ''}>Write the script</button>
         <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
-        <button type="button" class="quiet" data-act="pick" ${miss.length ? 'disabled' : ''}>Add your videos or pictures</button>
+        <button type="button" class="quiet" data-act="pick" ${miss.length ? 'disabled' : ''}>Add your videos, pictures or music</button>
       </div>
       <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
         Making the whole video goes straight through, up to the spending limit.
@@ -183,10 +183,11 @@ function renderNew() {
 // ---- the person's own videos and pictures, dropped on the new video or picked: each becomes a scene (the CLI's --use)
 const KIND = (f) => (/^video\//.test(f.type) || /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name) ? 'video'
   : /^image\/(jpeg|png|webp)$/.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name) ? 'picture'
+  : /^audio\//.test(f.type) || /\.(mp3|m4a|wav|aac|ogg|flac)$/i.test(f.name) ? 'music'
   : f.type.startsWith('text/') || /\.(txt|md|markdown|fountain)$/i.test(f.name) ? 'text' : null);
 const lean = (w, h) => (h > w * 1.1 ? 'tall' : w > h * 1.1 ? 'wide' : 'square');
 const measure = (it) => new Promise((done) => {  // its size and length, read by the window itself for the label
-  const el = document.createElement(it.kind === 'video' ? 'video' : 'img');
+  const el = document.createElement({ video: 'video', music: 'audio' }[it.kind] || 'img');
   el.onloadedmetadata = () => done({ w: el.videoWidth, h: el.videoHeight, secs: el.duration });
   el.onload = () => done({ w: el.naturalWidth, h: el.naturalHeight });
   el.onerror = () => done({});
@@ -201,6 +202,8 @@ async function take(list, paths) {
       box.value = (await f.text()).trim();
       box.dispatchEvent(new Event('input', { bubbles: true }));
     } else if (!kind || kind === 'text') refused.push(f.name);
+    else if (kind === 'music' && !cli(0, 6)) return toast(`Your own music needs a newer ezv command line than ${S.app.version || 'this one'}. Update it in Settings.`);
+    else if (kind === 'music' && S.draft.files.some((x) => x.kind === 'music')) toast('One music track plays under the whole video: the first one stays.');
     else if (!cli(0, 4)) return toast(`Building on your own videos and pictures needs a newer ezv command line than ${S.app.version || 'this one'}. Update it in Settings.`);
     else {
       const path = paths ? paths[i] : ezv.pathOf(f);
@@ -209,22 +212,23 @@ async function take(list, paths) {
       S.draft.files.push(Object.assign(it, await measure(it)));
     }
   }
-  if (refused.length) toast(`${refused.join(', ')}: not something ezv can build on. It takes videos (mp4, mov, webm), pictures (jpg, png, webp) and text files.`);
+  if (refused.length) toast(`${refused.join(', ')}: not something ezv can build on. It takes videos (mp4, mov, webm), pictures (jpg, png, webp), a music track (mp3, m4a, wav) and text files.`);
   renderFiles();
   suit();
 }
 function renderFiles() {
   const box = $('#files');
   if (!box) return;
-  box.innerHTML = S.draft.files.map((x, i) => `<li>${x.kind === 'video' ? `<video src="${esc(x.url)}#t=0.1" preload="metadata" muted></video>` : `<img src="${esc(x.url)}" alt="">`}
+  box.innerHTML = S.draft.files.map((x, i) => `<li>${x.kind === 'video' ? `<video src="${esc(x.url)}#t=0.1" preload="metadata" muted></video>`
+    : x.kind === 'music' ? '<i class="note" aria-hidden="true">♪</i>' : `<img src="${esc(x.url)}" alt="">`}
     <span class="t" title="${esc(x.name)}">${esc(x.name)}</span>
     <span class="s">${[cap(x.kind), x.secs ? `${Math.round(x.secs)} s` : '', x.w ? lean(x.w, x.h) : ''].filter(Boolean).join(', ')}</span>
     <button type="button" class="quiet" data-drop="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></li>`).join('');
-  const ta = $('#idea textarea'), n = S.draft.files.length, kinds = [...new Set(S.draft.files.map((x) => x.kind))];
+  const ta = $('#idea textarea'), n = S.draft.files.filter((x) => x.kind !== 'music').length, kinds = [...new Set(S.draft.files.map((x) => x.kind))];
   ta.placeholder = !n ? 'One line is enough, but you can use complex prompts too.'
     : n === 1 ? 'Say what it shows and what to do with it: bring it to life, make us older, add music.'
       : 'Say what each one shows and what to do with them: bring them to life, make us older, add music.';
-  $('#ideas').innerHTML = n ? kinds.flatMap((k) => OWN[k]).map((i) => `<button class="quiet" data-add="${esc(i)}">${esc(i)}</button>`).join('')
+  $('#ideas').innerHTML = S.draft.files.length ? kinds.flatMap((k) => OWN[k]).map((i) => `<button class="quiet" data-add="${esc(i)}">${esc(i)}</button>`).join('')
     : IDEAS.map((i) => `<button class="quiet" data-idea="${esc(i)}">${esc(i)}</button>`).join('');
 }
 // the shape follows the material, until the person picks a shape themselves: a wide video in a tall frame loses its sides
@@ -255,9 +259,10 @@ async function shape() {
   const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}),
     ...(cli(0, 5) ? { files: S.draft.files.map((x) => x.path) } : {}) }).catch(() => null);
   if (r && $('#idea') === f && n === shape.n) {
-    const n = S.draft.files.length;
+    const n = S.draft.files.filter((x) => x.kind !== 'music').length, it = n === 1 ? 'it' : 'them', ask = f.ask?.checked;
     if (auto) $('#about span').textContent = r.kind ? `Auto: ${cap(r.kind)}, ${r.why}. ${o.types[r.kind] ? `${cap(o.types[r.kind])}.` : ''}` : 'Auto: ezv reads your words and picks the kind when it writes the script.';
-    $('#reads').textContent = [n ? `ezv does not look inside ${n === 1 ? 'it: say what it shows' : 'them: say what each one shows'} and what to do with ${n === 1 ? 'it' : 'them'}. ${n === 1 ? 'Shown as it is, it is' : 'Shown as they are, they are'} free; brought to life or changed, paid like any clip or picture.${S.draft.suited || ''}` : '',
+    $('#reads').textContent = [n ? `${ask ? `ezv looks at ${it} before it writes, and asks what to do with ${it}.` : `Say what ${n === 1 ? 'it shows' : 'each one shows'} and what to do with ${it}, or tick Ask me questions first and ezv looks at ${it} itself.`} ${n === 1 ? 'Shown as it is, it is' : 'Shown as they are, they are'} free; brought to life or changed, paid like any clip or picture.${S.draft.suited || ''}` : '',
+      S.draft.files.some((x) => x.kind === 'music') ? 'Your music plays under the whole video, in place of music ezv would compose.' : '',
       r.directed ? `${count} words. This reads as a script or a detailed brief: ezv keeps what it gives as written (lines, scenes, order, directions) and writes only what it leaves open.`
         : count >= 80 ? `${count} words. A long prompt is read whole, and the directions in it are followed.` : n ? '' : READS].filter(Boolean).join(' ');
     f.length.placeholder = r.directed ? 'as written' : `${r.settings.length}`;

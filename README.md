@@ -240,7 +240,8 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `fps` | 24, 25, 30 or 60 |
 | `length` | target length in seconds |
 | `max_cost` | hard budget in $ for this video |
-| `moving` | share of scenes that are real motion (AI clips, footage, lip-sync), 0-1 |
+| `moving` | share of scenes that are real motion (AI clips, footage, lip-sync), 0-1; 1: every scene moves (the check holds the script to it) |
+| `words` | auto (the type decides), none (only music: no voice, no captions, no words on screen), voice (a voice-over), text (words on screen, no voice) |
 | `image_model` / `image_res` | OpenRouter image model; 1K or 2K |
 | `video_model` / `video_res` | OpenRouter video model for image-to-video and text-to-video; 480p, 720p, 1080p |
 | `talk` / `talk_model` | `lipsync` (an AI clip of the character speaking) or `still` (their portrait, animated); the lip-sync model |
@@ -251,7 +252,7 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `stretch` | how far an AI clip may be slowed to cover its scene, so fewer seconds are bought: 1.1 (up to 10%), 1.25 in low mode (in-between frames made locally), 1 = never |
 | `captions` | karaoke, plain, punch, typewriter, none |
 | `chapters` / `thumbs` | YouTube chapters; number of thumbnails |
-| `music` | auto (your `music_dir`, else a composed track), none, or a path |
+| `music` | auto (your `music_dir`, else a composed track), none, or a path (`--use song.mp3` sets it to your track) |
 | `sfx` / `fx` / `polish` | sound effects; transitions, grade and whooshes; voice polish |
 | `footage` | auto (openly licensed footage and photos), auto+youtube (also ≤ 5 s standard-licence YouTube excerpts), off (generate everything) |
 | `language` | spoken language of the script |
@@ -290,8 +291,11 @@ On-screen text you give for a scene is set over that scene's picture.
 
 **Your own material.** `ezv script "A day at the harbour: the clip is the boats leaving, the photo is the lighthouse" --use
 boats.mov --use lighthouse.jpg` copies the files into the video's folder (`mine/`) and tells the writer what they are (a video
-and how long, a picture, tall or wide). Each becomes a scene: a video as footage, without its own sound, a picture as a still
-the camera moves over. They cost nothing to use and need no credit. The writer cannot see them, so say what each one shows.
+and how long, a picture, tall or wide). Shown as they are (a video with its own sound if you ask, a picture the camera moves
+over) they cost nothing and need no credit; brought to life or changed (older, younger, restyled) they are paid like any clip or
+picture. Say what each one shows, or add `--ask`: ezv then looks at them first and asks what is open, including two questions
+of its own whose answers it holds the script to: whether anything is said or written (or only music), and how much of it moves.
+A music file (`--use song.mp3`) plays under the whole video instead of composed music; ezv cannot fetch a published song itself.
 
 ## How a video is made
 

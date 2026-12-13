@@ -131,7 +131,7 @@ def roll(type_name: str, settings: dict, seed=None, cfg=None) -> dict:
     m = t["music"]
     caps = settings.get("captions", "karaoke")
     return {
-        "type": type_name, "structure": name, "seconds": secs, "scenes": scenes, "moving": round(min(1, max(0, settings["moving"] + r.uniform(-0.1, 0.1))), 2),
+        "type": type_name, "structure": name, "seconds": secs, "scenes": scenes, "moving": 1 if settings["moving"] >= 1 else round(min(1, max(0, settings["moving"] + r.uniform(-0.1, 0.1))), 2),
         "kinds": kinds, "speakers": n_speak, "characters": n_chars, "cast": cast,
         "hand": {"angle": r.sample(t["angles"], min(3, len(t["angles"]))), "look": r.sample(t["looks"], min(3, len(t["looks"]))),
                  "hook": r.sample(t["hooks"], min(2, len(t["hooks"])))},

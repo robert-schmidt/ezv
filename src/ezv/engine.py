@@ -463,6 +463,13 @@ def check(d, plan, online=True) -> bool:
         errs += [f"scene {i}: {show} needs '{k}'" for k in SHOWS[show] if not s.get(k)]
         if not s.get("say") and not s.get("secs"):
             E("needs 'say' (narration or dialogue) or 'secs' (a silent beat)")
+        if st.get("words") in ("none", "text") and (show == "talk" or s.get("say")):  # the author chose: nobody speaks
+            E(f"nobody speaks in this video (words: {st['words']}): " + ("show them without a talk scene" if show == "talk" else "no 'say', give 'secs'"))
+        if st.get("words") == "none" and (s.get("text") or s.get("chapter") or show in ("card", "title")):
+            E("no words on screen in this video (words: none): no 'text', 'chapter', card or title")
+        if st.get("moving", 0) >= 1 and show == "image":
+            E("every scene moves in this video (moving 1): make it a video ('file' + 'action' brings the author's picture to life; "
+              "'ref' + 'prompt' + 'action' moves a change drawn from it)")
         if show in DRAWN and not (s.get("prompt") or s.get("file") or s.get("photo")):
             E(f"{show} needs 'prompt' (or 'file' / 'photo')")
         if s.get("file") and not (d / s["file"]).is_file():
@@ -855,21 +862,24 @@ def image_prompt(plan, s):
     p, shot = place_of(plan, s), SHOTS.get(s.get("shot"), s.get("shot") or "")
     frame_words = {"9:16": "Vertical 9:16 frame.", "4:5": "Vertical 4:5 frame.", "1:1": "Square frame."}.get(S(plan)["aspect"], "Cinematic wide frame.")
     use = [("The same " + ("people" if len(who) > 1 else "person") + " as in the reference portrait" + ("s" if len(who) > 1 else "")
-            + ": identical face, hair, clothing and build (" + "; ".join(f"{c.get('name', '')}: {c.get('look', '')}" for c in who) + ")") if who else "",
+            + (": the same faces, recognisably them, with the age, hair and clothes this description gives" if ref_of(plan, s)  # a change: older, elsewhere
+               else ": identical face, hair, clothing and build (" + "; ".join(f"{c.get('name', '')}: {c.get('look', '')}" for c in who) + ")")) if who else "",
            f"Set in the location of the empty-location reference image ({p.get('look', '')}): the same objects, materials and light" if p else "",
            blocking(plan, s),
-           "The same subject as in the earlier picture (reference image), recognisably the same, at a new moment: whatever this description "
-           "does not change stays as it is" if ref_of(plan, s) else ""]
+           "The reference image is an earlier picture of the same subject: keep who and what it is, the faces recognisably the same, but show "
+           "what this description says differently (age, clothes, place, moment) exactly as described. Each person appears once, as described, "
+           "never also as they look in the reference unless the description says so" if ref_of(plan, s) else ""]
     use = [x.rstrip(".") + "." for x in use if x]
     if p or ref_of(plan, s):
         use.append("The reference images show who and where, not the framing: compose this picture new, exactly as described.")
     return f"{shot[:1].upper() + shot[1:] + ': ' if shot else ''}{s['prompt'].rstrip('.')}. {' '.join(use)} {style(plan)}. {frame_words}{NO_TEXT}".replace(".  ", ". ")
 
 
-def draw(d, plan, s):
-    """A scene's still, with the pictures that keep it consistent: its cast's portraits, its place, the still it follows."""
+def draw(d, plan, s, fix=""):
+    """A scene's still, with the pictures that keep it consistent: its cast's portraits, its place, the still it follows. fix: what was
+    wrong with the last draw (the gate's verdict), said so the next one avoids it."""
     r = ref_of(plan, s)
-    gen(d, plan, image_prompt(plan, s), img_path(d, plan, s), refs=[char_path(d, plan, c) for c in cast_of(s) if c in characters(plan)]
+    gen(d, plan, image_prompt(plan, s) + (f" An earlier attempt got this wrong, avoid it: {fix}." if fix else ""), img_path(d, plan, s), refs=[char_path(d, plan, c) for c in cast_of(s) if c in characters(plan)]
         + ([place_path(d, plan, s["place"])] if place_of(plan, s) else []) + ([img_path(d, plan, r)] if r else []))
 
 
@@ -887,13 +897,14 @@ def strip(d, plan):
 
 GATE = ("This still is about to be animated by an AI video model, which costs many times what the still did. It was drawn from this brief:\n{brief}\n\n"
         "List only defects a viewer would notice at a glance: the wrong subject or a missing one, malformed faces, hands or limbs, garbled or unasked-for "
-        "text or logos, a composition that cannot be read{talk}. Style and taste are not defects. "
+        "text or logos, a composition that cannot be read, the same person shown twice (say both young and old), someone clearly younger or "
+        "older than the brief says{talk}. Style and taste are not defects. "
         'Return only JSON: {{"problems": ["short and concrete"]}}, with an empty list if it is fine.')
 
 
 def gate(d, plan, todo):
-    """Before a still is paid to move (image-to-video, lip-sync), the writer model looks at it against its brief (settings.gate). One with
-    defects is drawn again, once, from the same prompt and references: a new draw fixes what a reworded prompt does not. The verdict is
+    """Before a still is paid to move (image-to-video, lip-sync), and when it changes the author's own picture, the writer model looks at it
+    against its brief (settings.gate). One with defects is drawn again, once, with what was wrong said in the prompt. The verdict is
     kept beside the still, so nothing is looked at twice. A model that takes no pictures, or no budget, skips the look."""
     st, redrawn = S(plan), []
 
@@ -915,14 +926,14 @@ def gate(d, plan, todo):
             print(f"  scene {next(i for i, x in enumerate(plan['scenes']) if x is s)}: still drawn again ({'; '.join(problems)[:140]})")
             old = img.rename(img.with_suffix(".old"))
             try:
-                draw(d, plan, s)
+                draw(d, plan, s, "; ".join(problems))
                 old.unlink()
                 redrawn.append(s)
             except RuntimeError as e:  # no second draw: the first one stands
                 old.rename(img)
                 print(f"  ! not drawn again: {str(e)[:90]}")
         save(qa, json.dumps(problems).encode())
-    pmap(one, list({img_path(d, plan, s): s for s in todo if s["show"] in ("video", "talk")}.values()))
+    pmap(one, list({img_path(d, plan, s): s for s in todo if s["show"] in ("video", "talk") or ref_of(plan, s)}.values()))
     if redrawn:
         strip(d, plan)
 
@@ -946,6 +957,8 @@ def images(d, plan):
         ready = [s for s in todo if not (r := ref_of(plan, s)) or img_path(d, plan, r).exists()] or todo
         pmap(lambda s: draw(d, plan, s), ready)
         todo = [s for s in todo if not any(s is x for x in ready)]
+    if S(plan).get("gate"):  # a change drawn from an earlier picture (the author's own, made older…) is looked at even when it stays a still
+        gate(d, plan, [s for s in plan["scenes"] if s.get("show") == "image" and ref_of(plan, s)])
     strip(d, plan)
     print(f"images ✓ {len(stills)} stills, {len(chars)} characters, {len(sets)} places → out/stills.jpg")
 
@@ -1164,8 +1177,8 @@ def music(d, plan):
     want, cfg = S(plan).get("music", "auto"), config.load()
     if want == "none":
         return print("music ✓ none")
-    if want not in ("auto", None):
-        shutil.copy(Path(want).expanduser(), f)
+    if want not in ("auto", None):  # a track of the author's: in the video folder (mine/) or anywhere, any audio format
+        ff("-i", d / want if (d / want).is_file() else Path(want).expanduser(), "-vn", "-c:a", "libmp3lame", "-q:a", "2", f)
         return print(f"music ✓ {Path(want).name}")
     lib = sorted(Path(cfg["music_dir"]).expanduser().glob("*.mp3")) if cfg.get("music_dir") else []
     if lib:

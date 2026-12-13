@@ -232,17 +232,17 @@ module.exports = async (win, app, asked) => {
       await take([wide, new File(['x'], 'notes.pdf', { type: 'application/pdf' })], ['/nowhere/wide shot.png', '/nowhere/notes.pdf'])`);
     await until('the shape to follow the picture', `/The shape is now Landscape/.test(document.querySelector('#reads').textContent)`);
     ok(await js(`return document.querySelectorAll('#files li').length === 1 && document.querySelector('#files .s').textContent === 'Picture, wide' && document.querySelector('#idea').format.value === 'landscape'`),
-      `a dropped picture is shown as what it is, and the shape follows it: ${(await text('#reads')).split('shows. ').pop()}`);
+      `a dropped picture is shown as what it is, and the shape follows it: ${(await text('#reads')).split('itself. ').pop()}`);
     ok(/notes\.pdf: not something ezv can build on/.test(await text('#toast')), 'a file ezv cannot use is named and left out');
     await click('#files [data-drop]');
     await js(`const f = document.querySelector('#idea'); f.format.value = 'short'; f.format.dispatchEvent(new Event('change', { bubbles: true }))`);
     const still = await js(`return S.videos.find((v) => v.slug === 'octopus').thumb`);
     await js(`const get = async (rel, name, type) => new File([await (await fetch(media('octopus', rel))).blob()], name, { type });
-      await take([await get('out/video.mp4', 'my clip.mp4', 'video/mp4'), await get(${JSON.stringify(still)}, 'my photo.jpg', 'image/jpeg')],
-        ['out/video.mp4', ${JSON.stringify(still)}].map((rel) => S.app.workdir + '/octopus/' + rel))`);
-    ok(await js(`const s = [...document.querySelectorAll('#files .s')].map((x) => x.textContent); return /^Video, 3\\d s, tall$/.test(s[0]) && /^Picture, /.test(s[1]) && document.querySelector('#idea').format.value === 'short'`),
-      `a video and a picture are told apart, with the video's length: ${await js(`return [...document.querySelectorAll('#files .s')].map((x) => x.textContent).join(' / ')`)}`);
-    await until('the note on the material', `/does not look inside them/.test(document.querySelector('#reads').textContent)`);
+      await take([await get('out/video.mp4', 'my clip.mp4', 'video/mp4'), await get(${JSON.stringify(still)}, 'my photo.jpg', 'image/jpeg'), await get('song.wav', 'our song.wav', 'audio/wav')],
+        ['out/video.mp4', ${JSON.stringify(still)}, 'song.wav'].map((rel) => S.app.workdir + '/octopus/' + rel))`);
+    ok(await js(`const s = [...document.querySelectorAll('#files .s')].map((x) => x.textContent); return /^Video, 3\\d s, tall$/.test(s[0]) && /^Picture, /.test(s[1]) && s[2] === 'Music, 1 s' && document.querySelector('#idea').format.value === 'short'`),
+      `a video, a picture and a music track are told apart, with their lengths: ${await js(`return [...document.querySelectorAll('#files .s')].map((x) => x.textContent).join(' / ')`)}`);
+    await until('the note on the material', `/tick Ask me questions first and ezv looks at them itself.*Your music plays under the whole video/.test(document.querySelector('#reads').textContent)`);
     ok(/what each one shows/.test(await js(`return document.querySelector('#idea textarea').placeholder`)), 'and the box says what happens to them and what to write');
     await until('the kind to follow the files', `/^Auto: Transform, because you added your own pictures and videos/.test(document.querySelector('#about span').textContent)`);
     ok(await js(`return document.querySelectorAll('#ideas [data-add]').length === 6`),
@@ -256,6 +256,7 @@ module.exports = async (win, app, asked) => {
     await until('the writer to start on the material', `S.view === 'video' && document.querySelector('#progress:not([hidden])')`);
     await until('the files to be in the plan', `(await ezv.tool('ezv_plan', { slug: S.slug }).catch(() => null))?.material?.length === 2`, 60000);
     const mine = await js(`return (await ezv.tool('ezv_plan', { slug: S.slug })).material`);
+    ok(await js(`return (await ezv.tool('ezv_plan', { slug: S.slug })).settings.music === 'mine/song.wav'`), 'the music track is the soundtrack, not a scene');
     ok(mine[0].file === 'mine/video.mp4' && mine[0].kind === 'video' && mine[0].secs > 30 && mine[1].kind === 'picture', `the files are copied into the video's folder and measured: ${mine.map((m) => m.file).join(', ')}`);
     await until('the writer to fail on the material', `document.querySelector('.block.bad h2')?.textContent === 'The script was not written'`, 180000);
     ok(await js(`return document.querySelectorAll('.mine video, .mine img').length === 2`), 'the video shows what it was to be built from');
@@ -279,7 +280,7 @@ module.exports = async (win, app, asked) => {
     await until('settings', `document.querySelector('.needs')`);
     const real = await js(`return S.app.version`);
     await js(`S.app.version = '0.2.3'; renderSettings()`);
-    ok(/older than this app expects \(0\.5\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
+    ok(/older than this app expects \(0\.6\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
     await click('#signin [data-act=login]');
     await until('the note about signing in', `/needs a newer ezv command line than 0\\.2\\.3/.test(document.querySelector('#toast').textContent)`);
     ok(await js(`return !document.querySelector('#signin .live')`), 'and signing in asks for the update instead of failing');

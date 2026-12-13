@@ -17,6 +17,8 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
    Any setting can be overridden: `settings: {"aspect": "1:1", "length": 20, "max_cost": 2, "voice": "lily"}`.
 3. **Script.** Quick: `ezv_make(idea=…)` does everything. Pass the user's text whole as `idea`, however long: a brief or script
    they wrote is followed as written (their lines word for word, their scenes in their order), so do not shorten or rephrase it.
+   A music file in `files` is the soundtrack (ezv cannot fetch a published song). `settings` `words` (none: only music, voice,
+   text) and `moving` (1: every scene moves) are held to by the check.
    When the request leaves something open that changes the video, pass `ask=true`: ezv reads it (and looks at the files) and
    may stop with `questions` in ezv_status; ask the user those, with your question tool if you have one (options as given,
    their own words allowed), then `ezv_answer`. Their own videos and pictures go in `files` (absolute paths). ezv does not look inside them, so the idea should say what each

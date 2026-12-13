@@ -13,7 +13,11 @@ OpenRouter; the edit is rendered locally with Remotion. Each video is a folder: 
      `plan.json` + `script.md` (the screenplay) + `research.md`, following this guide and the rolled dice. Costs cents.
    - `--ask` first: the writer model reads the idea, looks at the author's files, and asks what it would otherwise guess (at most
      four questions with options). In a terminal it asks there; a background job stops and `ezv answer <slug>` continues. The
-     answers land in the plan's `answers`, which settle what the idea left open.
+     answers land in the plan's `answers`, which settle what the idea left open. With the author's pictures or videos, ezv also
+     asks whether anything is said or written and how much moves; those answers are settings (`words`, `moving`, `captions`).
+   - `words` none: nobody speaks and nothing is written (no `say`, talk, `text`, `chapter`, card, title or `outro`; every scene
+     has `secs`); text: words on screen, nobody speaks; voice: a voice-over. `moving` 1: every scene moves (no `image` scene).
+     `ezv check` fails a plan that breaks them.
    - Or write `plan.json` yourself: `ezv new <slug> --type … --format … --mode …` creates the folder with resolved `settings`
      and `dice`; fill in `logic`, `beats`, `title`, `style`, `characters`, `places`, `scenes`, then read it as the editor would (below).
 3. **Check**: `ezv check <slug>`: validation, the outline, length, moving share, cost estimate vs budget, script and frame lints. Fix every ✗.
@@ -146,8 +150,9 @@ list it in `cast`.
   `"sound": true`), a picture `{"show": "image", "file": "mine/photo.jpg"}` with a `camera` move. Both are free and need no
   `credit`. A picture can also be brought to life, `{"show": "video", "file": "mine/photo.jpg", "action": "…"}` (an AI clip
   from it), or drawn again changed, `{"show": "image", "ref": <its scene>, "prompt": "the same two people, thirty years older"}`.
-  Draw every change from the picture itself, not from the last change, so faces do not drift. The people in your own pictures
-  never get a talk scene: ezv does not make them speak.
+  Draw every change from the picture itself, not from the last change, so faces do not drift, and say exactly who is in a
+  changed picture, how many, and each one's age: each person appears once. The people in your own pictures never get a talk
+  scene: ezv does not make them speak. A music file (`--use song.mp3`) is the soundtrack (`settings.music`), not a scene.
 - `ezv find "subject"` lists candidates with their licences; `ezv scout <youtube id>` shows every shot so `from`/`to` sit inside one.
 - Never ShareAlike, NonCommercial or NoDerivatives material.
 

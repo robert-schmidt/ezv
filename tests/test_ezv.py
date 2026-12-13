@@ -39,7 +39,8 @@ def test_every_type_rolls_within_its_rules():
                 s = presets.resolve("medium", fmt)
                 d = dice.roll(name, s, seed=i)
                 assert t["speakers"][0] <= d["speakers"] <= t["speakers"][1], name
-                assert len(d["cast"]) == d["speakers"] and len({c["voice"] for c in d["cast"]}) == d["speakers"]
+                n = max(1, d["speakers"])  # a narrator's voice is kept ready when nobody speaks: words=voice can still ask for one
+                assert len(d["cast"]) == n and len({c["voice"] for c in d["cast"]}) == n
                 assert 3 <= d["scenes"] <= 90 and 0 <= d["moving"] <= 1
                 assert d["hand"]["angle"] and d["hand"]["look"] and d["theme"]["display"]
     assert dice.roll("podcast", presets.resolve("low", "short"), seed=7) == dice.roll("podcast", presets.resolve("low", "short"), seed=7)
@@ -228,7 +229,7 @@ def test_a_bad_still_is_drawn_again_before_its_clip(home, monkeypatch):
     looks, draws = [], []
     monkeypatch.setattr(engine.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": b"jpg"})())
     monkeypatch.setattr(api, "chat", lambda *a, **k: looks.append(1) or '{"problems": ["six fingers"]}')
-    monkeypatch.setattr(engine, "draw", lambda d, plan, s: draws.append(s) or api.save(engine.img_path(d, plan, s), b"second"))
+    monkeypatch.setattr(engine, "draw", lambda d, plan, s, fix="": draws.append((s, fix)) or api.save(engine.img_path(d, plan, s), b"second"))
     monkeypatch.setattr(engine, "strip", lambda d, plan: None)
     engine.gate(d, plan, plan["scenes"])  # the image scene costs nothing to show: only the one that becomes a clip is looked at
     engine.gate(d, plan, plan["scenes"])
@@ -619,7 +620,11 @@ def test_the_kind_is_picked_from_the_words_and_your_own_files(home, monkeypatch)
         {"show": "video", "ref": 0, "prompt": "the same two people, thirty years older", "action": "they turn to each other", "secs": 3}]}  # changed
     ok, report = writer.checked(d, plan)
     assert ok, report
-    assert "whatever this description does not change stays as it is" in engine.image_prompt(plan, plan["scenes"][2])
+    assert "Each person appears once" in engine.image_prompt(plan, plan["scenes"][2])
+    aged = plan | {"characters": {"us": {"name": "Us", "look": "a young couple", "ref": "mine/us.jpg"}},
+                   "scenes": [plan["scenes"][0], {"show": "image", "ref": 0, "cast": ["us"], "prompt": "the two of them at seventy", "secs": 3}]}
+    said = engine.image_prompt(aged, aged["scenes"][1])
+    assert "recognisably them" in said and "identical face" not in said and "a young couple" not in said  # a portrait does not keep them young
     assert [s["todo"] for s in engine.scenes(d, plan)] == [[], ["clip"], ["picture", "clip"]]  # your picture is not drawn again to move
     plan["characters"] = {"us": {"ref": "mine/us.jpg"}}
     plan["scenes"].append({"show": "talk", "speaker": "us", "say": "Happy birthday.", "prompt": "the two of them"})
@@ -633,7 +638,7 @@ def test_the_kind_is_picked_from_the_words_and_your_own_files(home, monkeypatch)
     assert config.load()["type"] == "explainer"
 
 
-def test_questions_first_then_the_answers_shape_the_script(home, tmp_path, monkeypatch):
+def test_questions_first_then_the_answers_shape_the_script(home, tmp_path, monkeypatch, capsys):
     """--ask: the writer model reads the idea and looks at the files, asks what is unclear, and the answers go into the plan."""
     from ezv import mcp_server
     (tmp_path / "us.jpg").write_bytes(b"x")
@@ -642,7 +647,7 @@ def test_questions_first_then_the_answers_shape_the_script(home, tmp_path, monke
     monkeypatch.setattr(api, "model", lambda kind, mid: {"architecture": {"input_modalities": ["text", "image"]}})
     sent = []
     read = {"understood": "You two, growing older together, to music.", "files": {"mine/us.jpg": "a couple in their thirties on a beach at dusk"},
-            "kind": "transform", "questions": [
+            "kind": "transform", "words": "none", "questions": [
                 {"ask": "What should it be?", "options": [{"label": "You two growing older, set to music", "kind": "transform"},
                                                          {"label": "A short story starring you two", "kind": "story"}, {"label": "x", "kind": "nonsense"}]},
                 {"ask": "How old at the end?", "options": ["Seventy", "Ninety"]}, {"no": "question"}]}
@@ -652,21 +657,50 @@ def test_questions_first_then_the_answers_shape_the_script(home, tmp_path, monke
     assert ok is None and json.loads((d / "status.json").read_text())["stage"] == "questions"
     assert [c["type"] for c in sent[0][0]["content"]] == ["text", "image_url"]  # it looked at the picture
     a = json.loads((d / "ask.json").read_text())
-    assert [len(q["options"]) for q in a["questions"]] == [3, 2] and "kind" not in a["questions"][0]["options"][2]  # a made-up kind is dropped
+    assert [len(q["options"]) for q in a["questions"]] == [3, 2, 3, 2] and "kind" not in a["questions"][0]["options"][2]  # a made-up kind is dropped
+    words, motion = a["questions"][2:]  # ezv's own two, for a video made from the author's pictures: their answers are settings
+    assert words["options"][0] == {"label": "No, only music", "set": {"words": "none", "captions": "none"}}  # what the request implies, first
+    assert motion["options"][0]["set"] == {"moving": 1} and "$" in motion["options"][0]["label"]
     assert json.loads((d / "plan.json").read_text())["material"][0]["about"].startswith("a couple")
     st = mcp_server.status("us")
     assert st["error"] is None and st["questions"]["then"] == "make" and st["questions"]["understood"].startswith("You two")
 
     monkeypatch.setattr(writer, "write", lambda d, plan, idea, research_text="": "written")
-    d, ok = writer.answer(d, {"1": "A short story starring you two", "2": "Ninety", "more": "Our dog Pip is in it too."})
+    d, ok = writer.answer(d, {"1": "A short story starring you two", "2": "Ninety", "3": "No, only music", "4": motion["options"][0]["label"],
+                              "more": "Our dog Pip is in it too."})
     plan = json.loads((d / "plan.json").read_text())
     assert ok == "written" and plan["type"] == plan["dice"]["type"] == "story"  # the answer settled the kind, before a word was written
-    assert plan["material"][0]["about"] and [x["answer"] for x in plan["answers"]] == ["A short story starring you two", "Ninety", "Our dog Pip is in it too."]
+    assert [plan["settings"][k] for k in ("words", "captions", "moving")] == ["none", "none", 1] and plan["dice"]["moving"] == 1
+    assert plan["material"][0]["about"] and [x["answer"] for x in plan["answers"]][:3] + [plan["answers"][-1]["answer"]] == \
+        ["A short story starring you two", "Ninety", "No, only music", "Our dog Pip is in it too."]
     b = writer.brief(plan, plan["idea"], "")
     assert "THE AUTHOR'S ANSWERS" in b and "How old at the end? Ninety" in b and "Seen: a couple in their thirties" in b
+    assert "WORDS: none" in b and "never name or promise a published song" in b
+    writer.keep(d, plan | {"outro": "Bye", "scenes": [{"show": "video", "ref": 0, "prompt": "p", "action": "a", "say": "one two three four five six seven eight", "text": "t"}]}, undo=False)
+    kept = json.loads((d / "plan.json").read_text())
+    assert kept["scenes"][0]["secs"] == 3 and not {"say", "text"} & set(kept["scenes"][0]) and "outro" not in kept  # held, even where a model forgot
+    monkeypatch.setattr(engine, "estimate", lambda plan, d=None: {"total": 0})
+    capsys.readouterr()
+    engine.check(d, kept | {"scenes": [{"show": "image", "prompt": "p", "secs": 3}, {"show": "talk", "speaker": "narrator", "secs": 3}]}, online=False)
+    out = capsys.readouterr().out
+    assert "every scene moves in this video" in out and "nobody speaks in this video" in out
     plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "file": "mine/us.jpg", "secs": 2}]}
     assert "## Your answers" in writer.screenplay(plan) and "**Ninety**" in writer.screenplay(plan)
     writer.keep(d, plan | {"type": "transform", "scenes": [{"show": "image", "file": "mine/us.jpg", "secs": 2, "chapter": "Then"}]}, undo=False)
     assert "chapter" not in json.loads((d / "plan.json").read_text())["scenes"][0]  # no chapters in music over your own pictures
     assert mcp_server.status("us")["questions"] is None  # answered: nothing waits any more
     assert writer.read_usd({"llm": "x"}, "an idea", 2) > writer.read_usd({"llm": "x"}, "an idea", 0)
+
+
+def test_a_music_file_of_yours_is_the_soundtrack(home, tmp_path):
+    """--use song.wav: the track plays under the whole video; it is not a scene, and it does not make the video a transform."""
+    import wave
+    with wave.open(str(tmp_path / "song.wav"), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(8000), w.writeframes(b"\0\0" * 8000)
+    assert writer.look(tmp_path / "song.wav") == {"kind": "music", "secs": 1.0} and writer.kinds_of(["a.jpg", "song.wav"]) == ["picture"]
+    d, plan = writer.new("song", "explainer", "short", "low", idea="the sea")
+    got = writer.bring(d, [tmp_path / "song.wav"])
+    plan["settings"]["music"] = got[0]["file"]
+    engine.music(d, plan)
+    assert engine.probe(d / "music.mp3") > 0.9  # any audio format, made into the mp3 the render plays
+    assert "the author's own track plays" in writer.brief(plan, "the sea", "")
