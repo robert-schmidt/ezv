@@ -41,6 +41,8 @@ the same instructions.
   `ezv mcp`; `app.js` is the page. It holds no video logic: a button is an MCP tool call, so new behaviour goes in the CLI first.
   Nothing is paid for before the app has said its price in a question the person can refuse (`pay()` in `app.js`); keep it that way.
   `cd app && npm test` drives the real window against the real CLI on a copy of a finished video, without spending.
+  `licence.js` is the app's trial (2 new videos per computer, then a code; the CLI stays free), answers signed by chronic.ro's
+  licence server. Tests use `test/licence_stand_in.mjs`, never the live server (it limits by IP, shared with the owner).
 - Releases: a GitHub Release is always an app release, tagged `app-vX.Y.Z` and carrying everything `npm run dist` wrote for both
   systems (dmg, zip, exe, blockmaps, `latest-mac.yml`, `latest.yml`): installed apps read the latest release to update themselves.
   CLI versions are plain tags (`vX.Y.Z`). Never publish a release without the app's files.

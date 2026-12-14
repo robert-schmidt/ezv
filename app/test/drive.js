@@ -205,6 +205,8 @@ module.exports = async (win, app, asked) => {
     await js(`const f = document.querySelector('#idea'); f.idea.value = 'Why the sea is salty'; f.mode.value = 'low'; f.mode.dispatchEvent(new Event('change', { bubbles: true }))`);
     await until('the limit of low quality', `document.querySelector('#idea [name=max_cost]').placeholder !== ${JSON.stringify(before)}`);
     ok(true, `the spending limit follows the quality: ${before} becomes ${await js(`return document.querySelector('#idea [name=max_cost]').placeholder`)}`);
+    await until('the trial line', `!document.querySelector('#trial').hidden`);
+    ok((await text('#trial')) === 'Trial: 2 of 2 free videos left.', `a new video says how many free videos are left: ${await text('#trial')}`);
     await shot('7-new');
     await click('#idea button[value=script]');
     await sleep(500);
@@ -284,6 +286,23 @@ module.exports = async (win, app, asked) => {
     await until('the form once more', `document.querySelector('#idea textarea') && document.querySelector('#idea [name=length]').placeholder`);
     await type(SCRIPT);
     await until('the script again', `/^\\d+ words\\. This reads as a script/.test(document.querySelector('#reads').textContent)`);
+    // the trial: 2 new videos are made (sea, octopus), so a third is asked for a code, after its price question and before anything runs
+    ok((await text('#trial')) === 'The 2 free videos of the trial are made. Enter a code to keep making new videos in the app.', `the form says when the trial is used: ${await text('#trial')}`);
+    const n2 = asked.length, slugs = await js(`return S.videos.length`);
+    await click('#idea button[value=script]');
+    await until('the code dialog', `document.querySelector('#lock')?.open`);
+    ok(asked.length === n2 + 1 && /^Write the script/.test(last().message) && /trial are made/.test(await text('#lock p')) && await js(`return !!document.querySelector('#lock [data-link=buy]')`),
+      `a new video past the trial asks for a code, with a way to get one: ${await text('#lock h2')}`);
+    await js(`await refreshList()`);
+    ok(await js(`return S.view === 'new' && S.videos.length === ${slugs} && document.querySelector('#idea textarea').value.startsWith('Scene 1')`), 'nothing is started and the words are kept');
+    await shot('8a-trial-over');
+    await js(`const f = document.querySelector('#code'); f.code.value = 'WRONG-CODE'; f.requestSubmit()`);
+    await until('the wrong code', `/not known/.test(document.querySelector('#codenote').textContent)`);
+    ok(await js(`return document.querySelector('#lock').open`), 'a wrong code is refused and the dialog stays');
+    await js(`const f = document.querySelector('#code'); f.code.value = ${JSON.stringify(process.env.EZV_APP_TEST_CODE)}; f.requestSubmit()`);
+    await until('the unlock', `!document.querySelector('#lock').open`);
+    ok(/^Unlocked\. Thank you\./.test(await text('#toast')) && await js(`return document.querySelector('#trial').hidden`), `the code unlocks the app: ${await text('#toast')}`);
+    ok(fs.existsSync(path.join(app.getPath('userData'), 'licence.json')), 'and is kept on this computer');
     await click('#idea button[value=script]');
     await until('the writer to start on it', `S.view === 'video' && document.querySelector('#said')`);
     await until('the whole script to reach the plan', `(await ezv.tool('ezv_plan', { slug: S.slug }).catch(() => null))?.idea === ${JSON.stringify(SCRIPT)}`, 60000);
@@ -320,6 +339,8 @@ module.exports = async (win, app, asked) => {
     await until('about', `document.querySelector('.colophon .mark')`);
     ok((await text('#updates')).includes('9.9.9') && (await text('#updates')).includes('Restart to update'), 'a downloaded version is offered in the sidebar and in About');
     ok((await text('.colophon')).includes('OpenRouter') && await js(`return !!document.querySelector('.colophon [data-link=openrouter]')`), 'About names what ezv is built on, OpenRouter first');
+    await until('the trial state in About', `document.querySelector('#licence-state').textContent === 'Unlocked on this computer.'`);
+    ok(await js(`return document.querySelector('#licence-links').hidden`), 'About says the app is unlocked, and offers no code once it is');
     await js(`document.querySelector('#main').scrollTop = 1e6`);
     await shot('10-about');
     console.log('e2e ok');

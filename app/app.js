@@ -46,7 +46,27 @@ function toast(msg) {
 }
 const words = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 async function tool(name, args) {
-  try { return await ezv.tool(name, args); } catch (e) { toast(words(e)); throw e; }
+  try { return await ezv.tool(name, args); } catch (e) {
+    const w = words(e);
+    if (w.startsWith('licence: ')) lock(w.slice(9)); else toast(w);
+    throw e;
+  }
+}
+
+// ---- the trial (licence.js in main.js counts it): 2 new videos free on each computer, then a code
+function lock(message) {
+  const box = $('#lock');
+  box.innerHTML = `<h2 id="lock-h">Enter a code to keep making videos</h2>
+    <p>${esc(message)}</p>
+    <form id="code" class="row"><input name="code" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false" aria-label="Code" required><button class="primary">Unlock</button></form>
+    <p class="still" id="codenote" hidden></p>
+    <p class="from">A code unlocks the app on this computer for good. The ezv command line, and the videos you have already started, stay free.</p>
+    <p class="row"><button data-link="buy">Get a code</button><button class="quiet" data-act="unlockLater">Not now</button></p>`;
+  if (!box.open) box.showModal();
+}
+async function trialLine() {  // under the new video's buttons: how many free videos are left, while it is a trial
+  const l = await ezv.licence().catch(() => null), el = $('#trial');
+  if (el && l && l.state !== 'licensed') { el.hidden = false; el.textContent = l.message; }
 }
 // Nothing is paid for before its price is said, in a dialog that can be refused. Free things (usd 0) are not asked about.
 async function pay(usd, verb, more = '') {
@@ -139,6 +159,7 @@ function renderSide() {
 function show(view, slug) {
   clearTimeout(S.timer);
   if ($('#fixit').open) $('#fixit').close();
+  if ($('#lock').open) $('#lock').close();
   $('#toast').hidden = true;  // a note about the screen being left
   S.view = view;
   S.slug = slug || null;
@@ -175,13 +196,15 @@ function renderNew() {
       </div>
       <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
         Making the whole video goes straight through, up to the spending limit.
-        ezv is free; the models are paid from your own OpenRouter credit.</p>
+        The models are paid from your own OpenRouter credit.</p>
+      <p class="hint" id="trial" hidden></p>
     </form>
     <p class="ideas" id="ideas"></p>
   </div>`;
   S.draft.files ||= [];
   renderFiles();
   if (o) shape();
+  trialLine();
 }
 
 // ---- the person's own videos and pictures, dropped on the new video or picked: each becomes a scene (the CLI's --use)
@@ -665,6 +688,13 @@ function renderAbout() {
     <p>This window is a face for the ezv command line, which does all the work and is updated on its own, in Settings.
       There is no ezv account. Your key and your videos stay on this computer; paid work goes to OpenRouter with your own key.</p>
     <p class="row"><button class="primary" data-link="repo">Source on GitHub</button><button data-link="issues">Report a problem</button><button class="quiet" data-link="licence">MIT licence</button></p>
+    <h2>Trial</h2>
+    <p id="licence-state">Checking the trial…</p>
+    <p class="row" id="licence-links" hidden><button data-act="enterCode">Enter a code</button><button class="quiet" data-link="buy">Get a code</button></p>
+    <p class="from">The app makes 2 new videos free on each computer; then a code unlocks it. Carrying on with a video you have started
+      (making it, changing it, answering its questions) is not counted, and the ezv command line is free. The trial is counted by the licence
+      server for this computer, so reinstalling the app does not start it again; the check sends a scrambled identifier of this computer,
+      nothing else.</p>
     <h2>Built on</h2>
     <p>Every model is called through OpenRouter and paid from your credit there. Remotion and ffmpeg do the edit,
       yt-dlp fetches openly licensed footage, uv installs the command line, Electron draws this window.</p>
@@ -673,6 +703,11 @@ function renderAbout() {
     <p class="versions">App ${esc(a.app)}${a.version ? `, ezv ${esc(a.version)}` : ''}. Made by Robert Schmidt.</p>
     <p class="row versions" id="updates">${updateLine()}</p>
   </div>`;
+  ezv.licence().then((l) => {
+    if (S.view !== 'about') return;
+    $('#licence-state').textContent = l.message;
+    $('#licence-links').hidden = l.state === 'licensed';
+  }).catch(() => {});
 }
 
 // ---- everything that can be clicked
@@ -718,6 +753,8 @@ const ACTS = {
   folder: async () => { if (await ezv.chooseFolder()) { await reload(); renderSettings(); } },
   update: () => ezv.update('install'),
   checkUpdate: () => ezv.update('check'),
+  enterCode: async () => lock((await ezv.licence()).message),
+  unlockLater: () => $('#lock').close(),
 };
 
 document.addEventListener('click', (e) => {
@@ -757,6 +794,19 @@ document.addEventListener('submit', async (e) => {
     refreshVideo();
   } else if (f.id === 'edit') saveScenes(f).catch(() => {});
   else if (f.id === 'answers') answerQuestions(f).catch(() => {});
+  else if (f.id === 'code') {
+    const note = $('#codenote'), button = f.querySelector('button');
+    button.disabled = true;
+    note.hidden = false;
+    note.textContent = 'Checking…';
+    const r = await ezv.code(f.code.value);
+    button.disabled = false;
+    if (!r.ok) { note.textContent = r.message; return; }
+    $('#lock').close();
+    toast(`${r.message} ${S.view === 'new' ? 'Press the button again to start the video.' : ''}`.trim());
+    if (S.view === 'about') renderAbout();
+    if (S.view === 'new') $('#trial').hidden = true;
+  }
   else if (f.id === 'key') {
     const r = await ezv.setKey(f.key.value);
     f.key.value = '';

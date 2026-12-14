@@ -71,7 +71,7 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 
 | ezv needs | For |
 |---|---|
-| An [OpenRouter](https://openrouter.ai) account | every model: the script, voices, pictures, clips, lip-sync. You sign in once (`ezv login`), pay as you go, no subscription. Every amount ezv shows (credit, estimates, spend) is your own OpenRouter credit; ezv is free and takes nothing. |
+| An [OpenRouter](https://openrouter.ai) account | every model: the script, voices, pictures, clips, lip-sync. You sign in once (`ezv login`), pay as you go, no subscription. Every amount ezv shows (credit, estimates, spend) is your own OpenRouter credit; ezv takes none of it. The command line is free; the desktop app needs a code after 2 videos. |
 | Python 3.10+ | ezv itself |
 | [ffmpeg](https://ffmpeg.org) | cutting, mixing and encoding |
 | [Node.js](https://nodejs.org) 18+ | the renderer ([Remotion](https://www.remotion.dev)) |
@@ -96,6 +96,14 @@ the price, press Make. Tick "Ask me questions first" and ezv reads your words an
 writes, then asks about what is unclear: pick an option, or say it in your own words. Change it afterwards in plain words, or
 scene by scene, and pay only for what changed.
 There is no ezv account, and the key stays on your computer.
+
+**Trial:** the app makes 2 new videos free on each computer; after that it asks for a code, which unlocks it on that computer for
+good ([get a code](https://chronic.ro/apps?app=ezv)). One video is one new video started in the app (its script written, or the
+whole video made); carrying on with a video you started (making it, changing it, answering its questions, carrying on after a
+pause) is not counted, and a price question you refuse costs nothing. The command line and the AI-tool plugin are free and need
+no code. The trial is counted by a licence server for the computer, so reinstalling the app does not start it again: the check
+sends a scrambled identifier of the computer (a sha256 of the system's own id), the app's version and the system's name, nothing
+else, and needs the internet until a code is entered. A code without an end date is then checked offline at each start.
 
 **Download:** the [latest release](https://github.com/robert-schmidt/ezv/releases/latest) has a `.dmg` for Apple silicon and
 for Intel Macs (signed and notarized) and a setup `.exe` for Windows (not code-signed, so SmartScreen asks once: More info → Run
@@ -142,14 +150,14 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
 - **Money:** nothing is paid for before its price is shown in a question you can refuse: the script, the video, a rewrite, the
   scenes you changed. Free steps say they are free. Every video has a spending limit; a running video can be stopped, and what
   was made is kept and never paid for twice. It is all paid from your own
-  [OpenRouter](https://openrouter.ai) credit, which the sidebar shows; ezv is free.
+  [OpenRouter](https://openrouter.ai) credit, which the sidebar shows; the command line is free, the app after its trial needs a code.
 - **Updates:** a new version of the app is downloaded in the background from this repository's releases and installed when you
   press Restart to update, or the next time you quit. Videos being made carry on. The command line is updated on its own, in Settings.
 
 ```bash
 cd app && npm install
 npm start          # run it
-npm test           # drives the real window against the real CLI on a copy of a finished video; spends nothing
+npm test           # the trial against a stand-in licence server, then the real window against the real CLI on a copy of a finished video; spends nothing
 npm run dist       # installers in app/dist: a dmg and a zip for Apple and Intel Macs, a setup .exe for Windows (npm run dist -- --win)
 ```
 
@@ -451,4 +459,5 @@ Remotion is free for individuals and companies of up to 3 people; larger compani
 
 ## Licence
 
-MIT. Videos you make are yours; the footage in them keeps its own licence (see `description.txt`).
+MIT. The command line and the AI-tool plugin are free; the desktop app is free for its trial of 2 videos, then a code unlocks
+it ([get a code](https://chronic.ro/apps?app=ezv)). Videos you make are yours; the footage in them keeps its own licence (see `description.txt`).

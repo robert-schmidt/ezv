@@ -1,6 +1,6 @@
 // The app, end to end, against the real CLI, without spending: node test/e2e.mjs <a finished video's folder>
 // (default: the newest test video of this repo). Screenshots land in $EZV_APP_SHOTS or a temp folder.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,7 +30,11 @@ fs.writeFileSync(path.join(asked, 'ask.json'), JSON.stringify({ understood: 'A s
   questions: [{ ask: 'Who is it for?', options: [{ label: 'Curious adults' }, { label: 'Children' }], multi: false },
     { ask: 'Which of these should it show?', options: [{ label: 'The three hearts' }, { label: 'The blue blood' }, { label: 'Swimming' }], multi: true }] }));
 fs.writeFileSync(path.join(tmp, 'data', 'settings.json'), JSON.stringify({ workdir: path.join(tmp, 'videos') }));
-const env = { ...process.env, EZV_APP_DATA: path.join(tmp, 'data'), EZV_HOME: path.join(tmp, 'home'), EZV_APP_DRIVE: path.join(here, 'drive.js'), EZV_APP_SHOTS: shots };
+// the licence server is the test's own (licence_stand_in.mjs: 2 free videos, a key pair made for this run), never chronic.ro
+const standIn = spawn(process.execPath, [path.join(here, 'licence_stand_in.mjs'), '2'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const stand = await new Promise((done) => { standIn.stdout.setEncoding('utf8'); standIn.stdout.once('data', (b) => done(JSON.parse(b.split('\n')[0]))); });
+process.on('exit', () => standIn.kill());
+const env = { ...process.env, EZV_APP_LICENCE: JSON.stringify({ server: stand.url, keys: [stand.key] }), EZV_APP_TEST_CODE: stand.code, EZV_APP_DATA: path.join(tmp, 'data'), EZV_HOME: path.join(tmp, 'home'), EZV_APP_DRIVE: path.join(here, 'drive.js'), EZV_APP_SHOTS: shots };
 delete env.OPENROUTER_API_KEY;  // never a real key in this test
 const r = spawnSync(createRequire(import.meta.url)('electron'), [path.join(here, '..')], { env, encoding: 'utf8', timeout: 900000 });
 console.log((r.stdout || '').split('\n').filter((l) => l.startsWith('e2e')).join('\n'));
@@ -51,3 +55,4 @@ if (uv) {
   if (f.status !== 0) { console.log((f.stderr || '').split('\n').slice(-12).join('\n')); process.exit(1); }
 }
 fs.rmSync(path.join(tmp, 'videos'), { recursive: true, force: true });
+standIn.kill();

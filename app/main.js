@@ -8,6 +8,7 @@ const os = require('node:os');
 const { spawn, execFile } = require('node:child_process');
 const { Readable } = require('node:stream');
 const { Ezv } = require('./mcp.js');
+const licence = require('./licence.js');
 const ABOUT = require('./about.json');
 
 if (process.env.EZV_APP_DATA) app.setPath('userData', process.env.EZV_APP_DATA);  // tests keep their own settings
@@ -20,7 +21,7 @@ const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', 
 const PAGE = new Set(['index.html', 'app.css', 'app.js']);
 const INSTALL = 'ezv-video @ https://github.com/robert-schmidt/ezv/archive/refs/heads/main.zip';  // no git needed
 
-let win, ezv, cli, signin, PATH = process.env.PATH || '';  // signin: the `ezv login` that is waiting for the browser
+let win, ezv, cli, signin, lic, PATH = process.env.PATH || '';  // signin: the `ezv login` that is waiting for the browser
 let update = { state: 'off' }, updater = null;  // off: a development copy, which does not update itself
 const asked = [];  // tests only: every question the app put to the person, answered yes unless asked.refuse is set
 
@@ -162,6 +163,12 @@ const handlers = {
     if (args.slug !== undefined && !SLUG.test(String(args.slug))) throw new Error('not a video name');
     if (!ezv) connect();
     if (!ezv) throw new Error('The ezv command line is not installed yet. Open Settings to install it.');
+    // the trial: a new video (its first paid step, after the page asked its price) takes one of the free videos.
+    // Carrying on with a video that exists takes none.
+    if ((name === 'ezv_script' || name === 'ezv_make') && !(args.slug && fs.existsSync(inside(args.slug) || ''))) {
+      const t = await lic.use();
+      if (!t.ok) throw new Error(`licence: ${t.message}`);
+    }
     return ezv.call(name, args);
   },
   // the key goes from the field to `ezv init` over stdin and is stored by the CLI (0600); the app keeps no copy
@@ -180,6 +187,8 @@ const handlers = {
     return r;
   },
   cancelLogin() { signin?.kill(); return true; },
+  licence: () => lic.status(),
+  code: (code) => lic.activate(code),
   defaults: ({ mode, format, type }) => run(cli, ['init', '--mode', String(mode), '--format', String(format), '--type', String(type)]),
   async chooseFolder() {
     const r = await dialog.showOpenDialog(win, { title: 'Where videos are kept', defaultPath: workdir(), properties: ['openDirectory', 'createDirectory'] });
@@ -266,6 +275,9 @@ app.whenReady().then(async () => {
     return p ? file(p, req) : new Response('not found', { status: 404 });
   });
   for (const [name, fn] of Object.entries(handlers)) ipcMain.handle(name, (_e, ...a) => fn(...a));
+  // tests name their own stand-in server (test/licence_stand_in.mjs); a built app always asks chronic.ro
+  const stand = process.env.EZV_APP_DRIVE && !app.isPackaged && process.env.EZV_APP_LICENCE ? JSON.parse(process.env.EZV_APP_LICENCE) : {};
+  lic = licence({ file: path.join(app.getPath('userData'), 'licence.json'), version: app.getVersion(), ...stand });
 
   await findPath();
   connect();
