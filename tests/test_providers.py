@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from ezv import api, cli, config, engine, fal, mcp_server, presets, setup, spend, writer
+from ezv import api, cli, config, dice, engine, fal, mcp_server, presets, setup, spend, writer
 
 SCHEMAS = json.loads((Path(__file__).parent / "fal_schemas.json").read_text())
 PNG = "data:image/png;base64," + base64.b64encode(b"png").decode()
@@ -263,6 +263,40 @@ def test_voices_and_transcripts_from_fal(world, monkeypatch):
     engine.ff("-f", "lavfi", "-i", "anullsrc", "-t", "1", d / "s.wav")
     assert engine.transcribe(d, d / "s.wav", "s") == [{"word": "a", "start": 0, "end": .2}, {"word": "b", "start": .3, "end": .5}]
     assert spend.lines(d)[-1][3] == "fal"
+
+
+def test_an_old_voice_speaks_until_it_is_refused(world, monkeypatch, capsys):
+    ids = {k: i for k, (i, _) in dice.ELEVEN.items()}
+    assert len(set(ids.values())) == len(ids) == 19 and all(re.fullmatch(r"[A-Za-z0-9]{20}", i) for i in ids.values())
+    assert all(after in ids and old not in ids for old, (after, _) in dice.RETIRED.items()) and dice.about("george") and not dice.about("nobody")
+    assert fal.sound({"model": "elevenlabs/eleven-v3", "input": "x", "voice": ids["eldrin"]})[1]["voice"] == ids["eldrin"]
+    d, plan = writer.new("a", "explainer", "short", "low", {}, seed=1)
+    asked, no = [], {}
+
+    def speech(d_, body, f, est, cap, what):
+        asked.append(body["voice"])
+        if body["voice"] in no:
+            raise RuntimeError(no[body["voice"]])
+        f.parent.mkdir(parents=True, exist_ok=True)
+        engine.ff("-f", "lavfi", "-i", "sine", "-t", "0.3", f)
+    monkeypatch.setattr(api, "speech", speech), monkeypatch.setattr(engine, "transcribe", lambda *a: []), monkeypatch.setattr(engine, "GONE", set())
+
+    def say(voice, text):
+        asked.clear()
+        plan["dice"]["cast"][0]["voice"] = voice
+        engine.tts(d, plan, [{"say": text}])
+        return list(asked)
+    assert say("eldrin", "one") == [ids["eldrin"]] and say("george", "one") == ["george"] and say("george", "one") == []  # while it is there, it speaks
+    no["george"] = "HTTP 503 https://openrouter.ai/api/v1/audio/speech: overloaded"
+    with pytest.raises(RuntimeError, match="503"):  # not the voice's fault
+        say("george", "two")
+    no |= {"george": "HTTP 400 /audio/speech: refused", ids["eldrin"]: "HTTP 400 /audio/speech: refused"}
+    with pytest.raises(RuntimeError, match="refused"):  # nor when any voice is refused
+        say("george", "two")
+    assert "took the voice" not in capsys.readouterr().out and not engine.GONE
+    del no[ids["eldrin"]]
+    assert say("george", "two") == ["george", ids["eldrin"]] and "took the voice george away: eldrin speaks instead" in capsys.readouterr().out
+    assert say("george", "three") == [ids["eldrin"]]  # not asked for again
 
 
 def test_what_fal_says_when_it_stops_a_job():

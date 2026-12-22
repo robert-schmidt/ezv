@@ -48,9 +48,9 @@ module.exports = async (win, app, asked) => {
     await click('[data-try="0"]');
     await until('the first one back', `S.u.characters.maya.ref !== ${JSON.stringify(second)}`);
     ok(true, 'a change is drawn from the portrait, and the earlier one is a free click away');
-    await fill('#details', { role: 'Cashier', voice: 'lily' });
+    await fill('#details', { role: 'Cashier', voice: 'florence' });
     await send('#details');
-    await until('the details', `S.u.characters.maya.voice === 'lily' && S.u.characters.maya.role === 'Cashier'`);
+    await until('the details', `S.u.characters.maya.voice === 'florence' && S.u.characters.maya.role === 'Cashier'`);
     ok(true, 'name, role and voice are changed for free');
     await click('[data-act=closeChar]');
 
@@ -97,7 +97,7 @@ module.exports = async (win, app, asked) => {
     await until('the script', `S.view === 'video' && document.querySelector('.page')`, 25000);
     ok(/^Write the script for/.test(last().message) && /Night Shift\s*Episode 1/.test(await text('.crumb')), 'the script is priced, and its page says where it belongs');
     const plan = await js(`return ezv.tool('ezv_plan', { slug: S.slug })`);
-    ok(plan.characters.maya.voice === 'lily' && plan.style.startsWith('stop-motion clay') && plan.settings.talk === 'acted' && !plan.characters.otto, 'the plan has the universe’s Maya, look and settings, not the model’s');
+    ok(plan.characters.maya.voice === 'florence' && plan.style.startsWith('stop-motion clay') && plan.settings.talk === 'acted' && !plan.characters.otto, 'the plan has the universe’s Maya, look and settings, not the model’s');
     ok(await js(`return document.querySelector('.crumb img').naturalWidth > 0`), 'with the face of who is in it');
     await until('the list', `document.querySelector('.eps:not([hidden]) .vid.on .s')?.textContent.startsWith('1. ')`);
     ok(true, 'in the sidebar it is under its universe, which is open');

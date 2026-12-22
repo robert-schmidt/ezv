@@ -15,7 +15,7 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
    A missing renderer: `ezv setup`.
 2. **Shape.** Pick the type, format and mode from the request (`ezv_options`); type `auto` lets ezv pick it from the idea and the files. Ask only when it changes the result: the
    budget for medium/high, or who the characters are. Modes: low (cents, drafts), medium (default, ~$1-4 a short), high (up to $15).
-   Any setting can be overridden: `settings: {"aspect": "1:1", "length": 20, "max_cost": 2, "voice": "lily"}`.
+   Any setting can be overridden: `settings: {"aspect": "1:1", "length": 20, "max_cost": 2, "voice": "florence"}`.
 3. **Script.** Quick: `ezv_make(idea=…)` does everything. Pass the user's text whole as `idea`, however long: a brief or script
    they wrote is followed as written (their lines word for word, their scenes in their order), so do not shorten or rephrase it.
    A music file in `files` is the soundtrack (ezv cannot fetch a published song). `settings` `words` (none: only music, voice,

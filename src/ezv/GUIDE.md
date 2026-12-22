@@ -47,10 +47,10 @@ user's OpenRouter or fal account; the edit is rendered locally with Remotion. Ea
   "style": "35mm film still, warm practical light, shallow depth of field",
   "settings": {"mode": "low", "format": "short", "...": "resolved by ezv; override any key"},
   "dice": {"...": "rolled by ezv: structure, hand of angles/looks/hooks, cast, theme, music"},
-  "narrator": {"voice": "george", "delivery": "warm storyteller"},
+  "narrator": {"voice": "eldrin", "delivery": "warm storyteller"},
   "characters": {
     "maya": {"name": "Maya", "role": "Host", "look": "woman in her 30s, short black bob, round glasses, mustard cardigan",
-             "voice": "lily", "delivery": "playful, curious"}
+             "voice": "florence", "delivery": "playful, curious"}
   },
   "places": {
     "studio": {"look": "small podcast studio, two microphones on a walnut desk, amber lamp, grey acoustic panels",
@@ -123,7 +123,8 @@ the clip made from it, made once more from the same words; the earlier one stays
   keep each scene's `say` a complete phrase.
 - ElevenLabs v3 (default): stress the one word that carries a sentence with `*word*`; sparing audio tags like `[whispers]`,
   `[laughs]`, `[sighs]` work. Write numbers as words when the exact reading matters. `pron` maps a spelling to how it is said.
-- Voices: `ezv options voices`. Each character gets a fixed `voice`; the narrator too (or the dice pick one).
+- Voices: `ezv options voices`. Each character gets a fixed `voice`; the narrator too (or the dice pick one). Any other ElevenLabs voice works by its id.
+  Names from before 0.10.1 (george, lily…) are ElevenLabs' old voices: they speak until ElevenLabs takes them away, then the one it suggests does.
 - ~2.5 words a second. A 30 s short ≈ 75 words; a 5 min video ≈ 700.
 
 ### Acted dialogue (`settings.talk` = `acted`)

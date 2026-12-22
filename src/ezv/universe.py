@@ -269,7 +269,7 @@ def recast(slug, cid, changes=None, pick=None, remove=False) -> dict:
     changes = changes or {}
     if bad := [k for k in changes if k not in OWN]:
         raise SystemExit(f"cannot change {', '.join(bad)}: {', '.join(OWN)}; how they look is drawn again from words")
-    if changes.get("voice") and changes["voice"] not in dice.VOICES:
+    if changes.get("voice") and not dice.about(changes["voice"]):
         raise SystemExit(f"no voice '{changes['voice']}': {', '.join(dice.VOICES)}")
 
     def fn(u):
@@ -357,8 +357,8 @@ def hold(plan) -> dict:
     plan["characters"] = {k: v for k, v in chars.items() if k not in w["cast"]} | {c: v for c, v in w["cast"].items() if w["chosen"] or not sc or c in used}
     for c, v in plan["characters"].items():  # a guest never speaks with the voice of one of the cast, in this episode or not
         if c not in w["cast"] and isinstance(v, dict) and v.get("voice") in w.get("voices", ()):
-            busy = {*w["voices"], *(x.get("voice") for x in plan["characters"].values() if isinstance(x, dict)), plan.get("dice", {}).get("cast", [{}])[0].get("voice")}
-            sort = dice.VOICES[v["voice"]].split(",")[0]
+            busy = {*w["voices"], *(x.get("voice") for x in plan["characters"].values() if isinstance(x, dict)), engine.voice_of(plan, {})[1]}
+            sort = dice.about(v["voice"]).split(",")[0]
             left = [x for x in dice.VOICES if x not in busy]
             v["voice"] = next((x for x in left if dice.VOICES[x].split(",")[0] == sort), (left or [v["voice"]])[0])  # of the same kind while there is one
     for k, p in (plan.get("places") or {}).items() if isinstance(plan.get("places"), dict) else ():
@@ -444,6 +444,18 @@ def view(slug) -> dict:
                 "limit": u.get("limit") or (config.load().get("limits") or {}).get("universe"), "own_limit": u.get("limit") or None,
                 "usd": {"draw": draw_usd(u), "pitch": pitch_usd(u)},
                 "by": {"draw": api.first("image", settings(u)["image_model"]), "pitch": api.first("text", settings(u)["llm"])}}
+
+
+def voices() -> dict:
+    """The voices to choose from: those that stay, and an old one only while a universe here still has it (a menu without it would change it)."""
+    has = set()
+    for f in config.workdir().glob("*/universe.json"):
+        try:
+            u = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        has |= {u.get("voice"), *(c.get("voice") for c in u["characters"].values())}
+    return dice.VOICES | {v: f"{about} (until ElevenLabs takes it away, then {after})" for v, (after, about) in dice.RETIRED.items() if v in has}
 
 
 def every() -> list:

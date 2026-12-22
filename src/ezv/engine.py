@@ -119,6 +119,10 @@ def voice_of(plan, s) -> tuple[str, str, str]:
     """(tts model, voice, delivery) for a scene's speaker: a character's own voice, else the narrator's."""
     sp, chars = s.get("speaker") or "narrator", characters(plan)
     dice_cast = {c["id"]: c for c in (plan.get("dice") or {}).get("cast", [])}
+    own = plan.get("narrator") if (plan.get("dice") or {}).get("narrator") == "plan" else None  # see writer.new
+    if isinstance(own, dict) and own.get("voice") and sp not in chars and (sp == "narrator" or sp not in dice_cast):
+        model = own.get("model") or S(plan)["tts_model"]
+        return model, own["voice"], "" if "eleven" in model else own.get("delivery", "")  # ElevenLabs is not told it: no reason to voice again
     who = chars.get(sp) or dice_cast.get(sp) or plan.get("narrator") or dice_cast.get("narrator") or {}
     return who.get("model") or S(plan)["tts_model"], who.get("voice") or S(plan).get("voice") or "george", who.get("delivery", "")
 
@@ -160,7 +164,7 @@ def act_brief(d, plan, act) -> tuple[str, list]:
     who = [c for c in dict.fromkeys(c for s in act for c in [s.get("speaker"), *cast_of(s)]) if c in chars]
     name = lambda c: chars[c].get("name") or c
     accent = "" if lang == "English" else "American|British|Australian|transatlantic"  # the voices are described for English speech
-    timbre = lambda c: re.sub(rf"\b(?:{accent}),? ?", "", dice.VOICES.get(chars[c].get("voice"), "")).strip(", ") if accent else dice.VOICES.get(chars[c].get("voice"), "")
+    timbre = lambda c: re.sub(rf"\b(?:{accent}),? ?", "", dice.about(chars[c].get("voice"))).strip(", ") if accent else dice.about(chars[c].get("voice"))
     out = ["CAST"] + [f"{name(c)} is the person in @Image{n}, with the same face, hair and clothes in every shot: {chars[c].get('look', '')}."
                       + (f" Voice: {v}." if (v := ", ".join(x for x in (timbre(c), chars[c].get("delivery")) if x)) else "") for n, c in enumerate(who, 1)]
     if p:
@@ -666,6 +670,12 @@ def check(d, plan, online=True, stops=None) -> bool:
         hits = [i for i, s in enumerate(sc) if re.search(rf"\b{pat}", s.get("say", ""), re.I)]
         if hits or re.search(rf"\b{pat}", meta, re.I):
             warns.append(f"cliché '{pat}'" + (f" in scene {', '.join(map(str, hits))}" if hits else " in the title/description"))
+    if not errs:
+        said = {voice_of(plan, s)[1]: s for s in sc if voiced(plan, s) and "eleven" in voice_of(plan, s)[0] and not audio_path(d, plan, s).exists()}
+        errs += [f"there is no voice '{v}' (`ezv options voices`; ezv_options): {s.get('speaker') or 'the narrator'} needs another" for v, s in said.items() if not dice.known(v)]
+        n, speaks = plan.get("narrator"), voice_of(plan, {})[1]
+        if isinstance(n, dict) and n.get("voice") not in (None, speaks) and "narrator" not in characters(plan):
+            warns.append(f"the plan's narrator is '{n['voice']}' and '{speaks}' is who speaks (the plan is from before 0.10.1): `ezv revise` with the voice you want")
     warns += speech_lint(plan) + (frame_lint(plan) if not errs else [])
     est, left, spent = estimate(plan), estimate(plan, d), api.spent(d)
     kinds = lambda e: ", ".join(f"{k} ${v:.2f}" for k, v in e.items() if k != "total" and v)
@@ -818,6 +828,9 @@ def transcribe(d, f, what):
     return api.through("words", SCRIBE, make)
 
 
+GONE = set()  # old ElevenLabs voices found refused in this run
+
+
 def tts(d, plan, take):
     """One TTS take + its word timestamps, cached → (mp3, words)."""
     model, name, delivery = voice_of(plan, take[0])
@@ -828,10 +841,25 @@ def tts(d, plan, take):
         text = re.sub(r"\*([^*]+)\*", (lambda m: m[1].upper()) if "eleven-v" in model else (lambda m: m[1]), text)  # *stress*: v3 leans on capitals
         if not re.search(r"eleven-v[34]|fish-audio", model):  # only these perform [audio tags]; the rest would read them out
             text = re.sub(r"\s*\[[^\]]*\]\s*", " ", text).strip()
-        body = {"model": model, "input": text, "voice": name}
+        ours = dice.ELEVEN if "eleven" in model else {}
+        name = name.lower() if ours and dice.about(name.lower()) else name
+        body = {"model": model, "input": text, "voice": ours[name][0] if name in ours else name}
         if delivery and "eleven" not in model:
             body["instructions"] = f"Deliver it {delivery}."
-        api.speech(d, body, mp3, lambda who: len(text) * api.tts_usd_char(model, who), S(plan)["max_cost"], f"tts {tid}")
+        say = lambda: api.speech(d, body, mp3, lambda who: len(text) * api.tts_usd_char(model, who), S(plan)["max_cost"], f"tts {tid}")
+        after = dice.RETIRED[name][0] if ours and name in dice.RETIRED else None
+        if name in GONE:
+            body["voice"] = ours[after][0]
+        try:
+            say()
+        except RuntimeError as e:  # a refused request costs nothing
+            if not after or name in GONE or isinstance(e, api.BudgetError) or not re.search(r"HTTP 4(00|04|10|22)\b", str(e)):
+                raise
+            body["voice"] = ours[after][0]
+            say()  # refused as well: it was not about the voice, and its own error stands
+            if name not in GONE:
+                print(f"  ! ElevenLabs took the voice {name} away: {after} speaks instead ({dice.VOICES[after]})", flush=True)
+            GONE.add(name)
         tmp = mp3.with_name("tmp_" + mp3.name)  # engines differ by ~7 dB: every take leaves at one loudness
         ff("-i", mp3, "-af", "loudnorm=I=-20:TP=-2", "-ar", "44100", "-b:a", "192k", tmp)
         tmp.replace(mp3)

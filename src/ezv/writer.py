@@ -192,6 +192,7 @@ def new(slug, type_name=None, fmt=None, mode=None, overrides=None, idea=None, se
     settings = presets.resolve(mode, fmt, overrides, cfg, type_name)
     plan = {"slug": d.name, "idea": idea or "", "type": type_name, "settings": settings, "dice": dice.roll(type_name, settings, seed, cfg),
             "title": "", "description": "", "tags": [], "style": "", "characters": {}, "scenes": []}
+    plan["dice"]["narrator"] = "plan"  # plan["narrator"] is who speaks, the rolled one only without it. In plans from before 0.10.1 it was not heard
     f.write_text(json.dumps(plan, indent=1, ensure_ascii=False))
     return d, plan
 
@@ -378,7 +379,7 @@ def brief(plan, idea, research_text, left=None) -> str:
         f"CAST: {dc['speakers']} speaking voice(s), {dc['characters']} recurring on-screen character(s)." if not (w := plan.get("universe") or {}).get("cast")
         else "CAST: the universe's characters, above; for the narrator, and for anyone new:",
         cast,
-        f"  (all voices: {voices})",
+        f"  (the narrator's voice stands, unless the author asks for another kind; all voices: {voices})",
         f"MODE: {st['mode']}. Captions: {dc['captions']}. Chapters: {'yes (scene 0 starts one; 3+ chapters)' if st.get('chapters') else 'no'}. "
         f"Thumbnails: {st.get('thumbs', 0)}" + (" (the free form: {\"scene\", \"text\"})" if st.get("thumbs") and st["mode"] == "low" else "")
         + f". Real footage: {'allowed via query' if st.get('footage') != 'off' else 'off: generate everything'}.",
@@ -486,6 +487,21 @@ def patch(plan, body):
     universe.hold(plan)  # an episode's cast and look are its universe's, whatever the model made of them
 
 
+def narrate(plan):
+    """The narrator of a script being written: the voice the author chose (--voice, or their universe's), else the writer's, else the rolled one."""
+    n = plan["narrator"] if isinstance(plan.get("narrator"), dict) else {}
+    plan["narrator"] = n | {"voice": plan["settings"].get("voice") or (n["voice"] if n.get("voice") in dice.VOICES else plan["dice"]["cast"][0]["voice"])}
+
+
+def heard(was, plan, given=False):
+    """A narrator given another voice (given: this change names one) speaks with it, also in a plan from before 0.10.1; one left alone keeps
+    what is voiced and paid for."""
+    voice = lambda p: p["narrator"].get("voice") if isinstance(p.get("narrator"), dict) else None
+    speaks = engine.voice_of(was, {})[1] if was.get("settings") else None
+    if isinstance(plan.get("dice"), dict) and voice(plan) not in (None, speaks) and (given or voice(plan) != voice(was)):
+        plan["dice"]["narrator"] = "plan"
+
+
 def fit(plan):
     """An author's script runs as long as it runs: the target length follows it, so the check does not ask to cut or pad their words."""
     st = plan["settings"]
@@ -527,6 +543,7 @@ def edit(d, plan, report, research_text, system) -> str:
         print(f"  ! the editor pass failed ({str(e)[:100]}): the writer's plan stands")
         return report
     patch(plan, body)
+    narrate(plan)
     notes = [str(x) for x in body.get("problems") or []][:20]
     ok, new = checked(d, plan)
     if not ok:
@@ -623,12 +640,17 @@ def revise(d, plan, request) -> list:
     request, saved, notes = request.strip(), copy.deepcopy(plan), []
     if not request:
         raise SystemExit("say what to change, e.g. ezv revise my-video \"make the opening line shorter\"")
+    model, voice, _ = engine.voice_of(plan, {})
     view = {k: plan[k] for k in (*KEYS, "material", "answers") if plan.get(k)} | {"scenes": {str(i): s for i, s in enumerate(plan["scenes"])}}
+    view["narrator"] = (plan["narrator"] if isinstance(plan.get("narrator"), dict) else {}) | {"voice": voice}  # who speaks now
+    voices = ("\n\nVOICES, for the 'voice' of the narrator or a character (another one has all their lines voiced again, and is the way to have them sound "
+              "different" + (": this voice engine is not told the 'delivery'" if "eleven" in model else "") + "): " + "; ".join(f"{k} ({v})" for k, v in dice.VOICES.items()))
     msgs = [{"role": "system", "content": GUIDE + "\n\n" + REVISER},
-            {"role": "user", "content": "THE CHANGE ASKED FOR:\n" + request[:4000] + (f"\n\n{FIXED}\n{universe.brief(plan['universe'])}" if plan.get("universe") else "") + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False)}]
+            {"role": "user", "content": "THE CHANGE ASKED FOR:\n" + request[:4000] + voices + (f"\n\n{FIXED}\n{universe.brief(plan['universe'])}" if plan.get("universe") else "") + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False)}]
     for attempt in range(2):
         body = ask(d, plan, msgs, "revise", est=revise_usd(d))
         patch(plan, body)
+        heard(saved, plan, "narrator" in (body.get("set") or {}))
         notes += [str(x) for x in body.get("changes") or [] if str(x) not in notes]
         ok, report = checked(d, plan)
         if ok:
@@ -663,6 +685,7 @@ def write(d, plan, idea, research_text=""):
     for attempt in range(2):
         body = ask(d, plan, msgs)
         patch(plan, body)
+        narrate(plan)
         if directed(idea):
             fit(plan)
         ok, report = checked(d, plan)

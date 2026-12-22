@@ -267,7 +267,7 @@ MCP) or for good (`"settings"` in the config). Precedence: format < mode < confi
 
 ```bash
 ezv make "a fable about a lazy river" -t story -f portrait -m medium \
-  --length 40 --max-cost 2 --voice lily --captions punch --music none --set moving=0.7 --video-model alibaba/wan-3.0
+  --length 40 --max-cost 2 --voice florence --captions punch --music none --set moving=0.7 --video-model alibaba/wan-3.0
 ```
 
 | Setting | What it does |
@@ -401,8 +401,8 @@ The full format is in [`src/ezv/GUIDE.md`](src/ezv/GUIDE.md) (`ezv guide`). A ta
            {"point": "So a sealed jar keeps for millennia.", "link": "therefore"}],
  "title": "Why Honey Never Spoils",
  "style": "macro food photography, warm amber backlight, shallow depth of field",
- "narrator": {"voice": "george"},
- "characters": {"mira": {"name": "Mira", "look": "woman, early 30s, copper curls, olive corduroy blazer", "voice": "alice"}},
+ "narrator": {"voice": "eldrin"},
+ "characters": {"mira": {"name": "Mira", "look": "woman, early 30s, copper curls, olive corduroy blazer", "voice": "alicia"}},
  "places": {"studio": {"look": "small podcast studio, one microphone on a walnut desk, amber lamp"}},
  "scenes": [
   {"beat": 0, "show": "t2v", "say": "Archaeologists found honey in Egyptian tombs. Still *edible*.",

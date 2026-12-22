@@ -13,13 +13,64 @@ from pathlib import Path
 from . import config
 
 SHIPPED = Path(__file__).parent / "templates"
-# ElevenLabs voices on OpenRouter (eleven-v3/v4): who they sound like, so the writer can cast characters
-VOICES = {"adam": "male, American, deep", "alice": "female, British, confident", "bella": "female, American, soft", "bill": "male, American, older, trustworthy",
-          "brian": "male, American, deep narrator", "callum": "male, transatlantic, intense", "charlie": "male, Australian, casual",
-          "chris": "male, American, casual", "daniel": "male, British, authoritative", "eric": "male, American, friendly", "george": "male, British, warm storyteller",
-          "harry": "male, American, young, anxious", "jessica": "female, American, young, expressive", "laura": "female, American, upbeat",
-          "liam": "male, American, young, energetic", "lily": "female, British, warm", "matilda": "female, American, friendly", "river": "neutral, American, relaxed",
-          "roger": "male, American, laid-back", "sarah": "female, American, soft, confident", "will": "male, American, young, friendly"}
+# ElevenLabs' Infinity voices, which it says stay for good: name → (its id, who they sound like, so the writer can cast characters)
+ELEVEN = {
+    "darian": ("gOupLcAkjEnguROwi4oS", "male, American, warm, grounded storyteller"),
+    "talia": ("OZ0L6eISlOejga3XjDFt", "female, American, warm, soft"),
+    "elara": ("WQP7cQUF5aAS6Axh5yaa", "female, American, crisp narrator"),
+    "baxter": ("jSuBIjxMKhqIfb0wCK1F", "male, Australian, dry, calm"),
+    "eldrin": ("6WwXjDDEMyNmFG95zycZ", "male, British, crisp baritone"),
+    "callum": ("fs2OqxduwXgp9foh2xjK", "male, transatlantic, intense"),
+    "elowen": ("dvbL7qkNGZY1IqPGZAjM", "female, American, upbeat, modern"),
+    "kaelen": ("10NkTYmU7tSz3Kkl3Lex", "male, American, young, rough"),
+    "lawrence": ("ktkP7Nsj67dw2zcplQYt", "male, American, bright, informative"),
+    "alicia": ("BFd5oBc2DDna33pSi4Gf", "female, British, polished anchor"),
+    "maisie": ("QtY3JBOUKEB5xzrRfOKc", "female, American, friendly, casual"),
+    "warren": ("7QN34D2r3hCNwbOYIeK0", "male, American, effortless, cool"),
+    "jade": ("g7LVvkPWALzPxOQbF6OE", "female, American, young, upbeat"),
+    "eddie": ("l7kNoIfnJKPg7779LI2t", "male, American, natural, helpful"),
+    "caleb": ("AaOhDHYJ1XLZk74lXhdE", "male, American, trusted guide"),
+    "sawyer": ("8dEUmyPMdDdK91vboYih", "male, American, deep midnight storyteller"),
+    "finley": ("fnYMz3F5gMEDGMWcH1ex", "male, British, articulate anchor"),
+    "florence": ("22N9cF8z0o7y23njdyaY", "female, low, atmospheric storyteller"),
+    "wyatt": ("FrS6cKLB1wg4WYgPa9GW", "male, American, older, seasoned mentor"),
+}
+VOICES = {k: about for k, (_, about) in ELEVEN.items()}
+# Its old voices, which it takes away from 2026-12-31 on, or in 2027: never cast any more, but a plan or a character that has one keeps it until
+# it is refused; then the one ElevenLabs suggests speaks (adam and bella: my pick, it names none). name → (who comes after, who they sound like)
+RETIRED = {
+    "adam": ("sawyer", "male, American, deep"),
+    "alice": ("alicia", "female, British, confident"),
+    "bella": ("talia", "female, American, soft"),
+    "bill": ("wyatt", "male, American, older, trustworthy"),
+    "brian": ("sawyer", "male, American, deep narrator"),
+    "charlie": ("baxter", "male, Australian, casual"),
+    "chris": ("caleb", "male, American, casual"),
+    "daniel": ("finley", "male, British, authoritative"),
+    "eric": ("eddie", "male, American, friendly"),
+    "george": ("eldrin", "male, British, warm storyteller"),
+    "harry": ("kaelen", "male, American, young, anxious"),
+    "jessica": ("jade", "female, American, young, expressive"),
+    "laura": ("elara", "female, American, upbeat"),
+    "liam": ("lawrence", "male, American, young, energetic"),
+    "lily": ("florence", "female, British, warm"),
+    "matilda": ("maisie", "female, American, friendly"),
+    "river": ("elowen", "neutral, American, relaxed"),
+    "roger": ("darian", "male, American, laid-back"),
+    "sarah": ("talia", "female, American, soft, confident"),
+    "will": ("warren", "male, American, young, friendly"),
+}
+
+
+def about(voice) -> str:
+    return VOICES.get(voice) or RETIRED.get(voice, ("", ""))[1]
+
+
+def known(voice) -> bool:
+    """One of ours, or the id of any other ElevenLabs voice."""
+    return isinstance(voice, str) and bool(about(voice.lower()) or re.fullmatch(r"[A-Za-z0-9]{20}", voice))
+
+
 INSTRUMENTS = ("harpsichord", "harp", "music box", "pizzicato", "banjo", "bass", "pad")
 ROOMS = ("hall", "cathedral", "small room", "dry")
 ENTERS = ("fade", "slide", "zoom", "blur", "flash", "cut", "cut")
@@ -122,7 +173,7 @@ def roll(type_name: str, settings: dict, seed=None, cfg=None) -> dict:
     avoid = set(cfg.get("avoid_voices") or [])
     pool = [v for v in VOICES if v not in avoid]
     narrator = settings.get("voice") or r.choice(pool)
-    cast = [{"id": "narrator", "voice": narrator, "about": VOICES.get(narrator, ""), "delivery": r.choice(t["deliveries"])}]
+    cast = [{"id": "narrator", "voice": narrator, "about": about(narrator), "delivery": r.choice(t["deliveries"])}]
     for _ in range(n_speak - 1):
         v = r.choice([x for x in pool if x not in [c["voice"] for c in cast]])
         cast.append({"id": f"speaker{len(cast)}", "voice": v, "about": VOICES[v], "delivery": r.choice(t["deliveries"])})

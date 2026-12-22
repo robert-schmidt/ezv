@@ -373,6 +373,56 @@ def test_an_edit_is_priced_and_the_rest_is_not(home, capsys):
     assert "left to pay $" in out and "on top of $" in out
 
 
+def test_the_narrator_in_the_plan_is_who_speaks(home, monkeypatch, capsys):
+    d, plan = writer.new("n", "explainer", "short", "low", idea="honey", seed=1)
+    who, rolled = lambda p: engine.voice_of(p, {})[1], plan["dice"]["cast"][0]["voice"]
+    other = next(v for v in dice.VOICES if v not in (rolled, "wyatt"))
+    assert who(plan) == rolled  # nobody named yet
+
+    def written(narrator):
+        plan["narrator"] = narrator
+        writer.narrate(plan)
+        return who(plan)
+    assert [written(x) for x in ({"voice": other, "delivery": "calm"}, {"voice": "a calm woman"}, "eldrin", {"voice": "george"}, None)] == [other, rolled, rolled, rolled, rolled]
+    plan["settings"]["voice"] = "wyatt"  # the author's own choice stands, whatever the writer makes of it
+    assert written({"voice": other}) == "wyatt"
+    plan["settings"]["voice"] = None
+
+    # a plan from before 0.10.1, all of it voiced: the rolled narrator spoke, whatever the plan said
+    plan |= {"title": "T", "style": "s", "narrator": {"voice": other, "delivery": "warm"}, "scenes": [{"show": "image", "say": "One two three.", "prompt": "a jar"}]}
+    del plan["dice"]["narrator"]
+    plan["dice"]["cast"][0]["voice"] = "george"
+    writer.keep(d, plan, undo=False)
+    paid = engine.audio_path(d, plan, plan["scenes"][0])
+    api.save(paid, b"wav"), api.save(engine.img_path(d, plan, plan["scenes"][0]), b"jpg")
+    assert who(plan) == "george" and engine.check(d, plan, online=False) and f"narrator is '{other}' and 'george' is who speaks" in capsys.readouterr().out
+    asked, answers = [], []
+    monkeypatch.setattr(api, "chat", lambda d, model, messages, *a, **k: asked.append(messages[-1]["content"]) or json.dumps(answers.pop(0)))
+
+    def revised(words, **body):
+        answers.append({"changes": ["x"]} | body)
+        writer.revise(d, engine.load(d), words)
+        p = engine.load(d)
+        return who(p), engine.audio_path(d, p, p["scenes"][0]).exists()
+    assert revised("a new title", set={"title": "U"}) == ("george", True)  # another change leaves the voice, and what was paid for it
+    assert revised("warmer", set={"narrator": {"voice": "george", "delivery": "warmer"}}) == ("george", True)  # the engine is not told the delivery
+    assert "eldrin (male, British" in asked[0] and '"narrator": {"voice": "george"' in asked[0].replace(", \"delivery\": \"warm\"", "")
+    assert revised("a calmer voice", set={"narrator": {"voice": "wyatt"}}) == ("wyatt", False)
+    p = engine.load(d)
+    assert 0 < engine.estimate(p, d)["voice"] == engine.estimate(p, d)["total"]  # the voice is the whole price of it
+    writer.undo(d)
+    assert who(engine.load(d)) == "george"
+    p = engine.load(d) | {"narrator": {"voice": other}}  # an AI tool hands in the plan with another narrator (ezv_plan)
+    writer.heard(engine.load(d), p)
+    assert who(p) == other
+
+    p["characters"], p["scenes"] = {"ana": {"look": "red coat", "voice": "nobody"}}, p["scenes"] + [{"show": "image", "say": "Hello.", "speaker": "ana", "prompt": "a hat"}]
+    capsys.readouterr()
+    assert not engine.check(d, p, online=False) and "there is no voice 'nobody'" in capsys.readouterr().out
+    p["characters"]["ana"]["voice"] = "Xb7hH8MSUJpSbSDYk0k2"  # any other voice of ElevenLabs, by its id
+    assert engine.check(d, p, online=False)
+
+
 def test_a_change_asked_for_in_words_touches_only_what_it_names(home, monkeypatch, capsys):
     from ezv import cli, mcp_server
     d, plan = writer.new("r", "explainer", "short", "low", idea="honey", seed=1)
@@ -889,7 +939,7 @@ def studio(home, tmp_path, monkeypatch):
     monkeypatch.setattr(api, "call", call)
     monkeypatch.setattr(api, "chat", chat)
     monkeypatch.setattr(universe, "eyes", lambda st: "a/seer")
-    say["casting"] = {"look": "woman of 30, short black bob, mustard cardigan", "voice": "lily", "delivery": "dry, quick"}
+    say["casting"] = {"look": "woman of 30, short black bob, mustard cardigan", "voice": "florence", "delivery": "dry, quick"}
     return seen, say
 
 
@@ -899,6 +949,7 @@ def test_a_universe_casts_refines_ages_and_locks(studio, tmp_path):
     u = universe.create("Night Shift", "A gas station where the customers are ghosts.", "claymation", mode="low")
     assert (u["slug"], u["type"], u["story"]) == ("night-shift", "story", "alone") and u["voice"] in dice.VOICES
     universe.edit("night-shift", {"voice": "adam"})  # the narrator is rolled, and could be the voice Maya gets below
+    assert "then sawyer" in universe.voices()["adam"] and "george" not in universe.voices()  # an old voice is on offer only where it is in use
     assert universe.create("Night Shift")["slug"] == "night-shift-2" and universe.create("X")["look"]  # a look is rolled when none is given
     with pytest.raises(SystemExit):
         universe.create("  ")
@@ -909,7 +960,7 @@ def test_a_universe_casts_refines_ages_and_locks(studio, tmp_path):
         universe.edit("night-shift", {"length": "long"})
     maya = universe.character("night-shift", "Maya", "a tired cashier")
     c = universe.load("night-shift")["characters"][maya]
-    assert maya == "maya" and c["voice"] == "lily" and c["look"].startswith("woman of 30") and (tmp_path / "videos/night-shift" / c["ref"]).exists()
+    assert maya == "maya" and c["voice"] == "florence" and c["look"].startswith("woman of 30") and (tmp_path / "videos/night-shift" / c["ref"]).exists()
     assert "claymation" in seen["images"][0]["prompt"] and not seen["images"][0].get("input_references")
     universe.character("night-shift", cid="maya", change="longer hair")
     assert "woman of 30" in seen["chat"][-1][2][0]["content"][0]["text"]  # whoever reads the new portrait is told what was known: a face does not show its age
@@ -991,7 +1042,7 @@ def test_an_episode_keeps_its_universes_cast_look_and_past(studio, tmp_path, cap
         p3["universe"]["cast"]["otto"]["voice"], p3["universe"]["voices"] = mine, ["lily", mine]
         p3["characters"]["ghost"] = {"name": "Ghost", "look": "pale", "voice": mine}
         other = universe.hold(p3)["characters"]["ghost"]["voice"]
-        assert other not in ("lily", mine) and dice.VOICES[other].startswith(kind) and p3["characters"]["otto"]["voice"] == mine
+        assert other not in ("lily", mine) and dice.VOICES[other].startswith(kind) and other not in dice.RETIRED and p3["characters"]["otto"]["voice"] == mine
     # a rewrite cannot change who they are
     say["revise"] = {"changes": ["Maya is blonde"], "set": {"characters": {"maya": {"name": "Maya", "look": "blonde"}}, "style": "oil painting"}, "scenes": {"0": {**p2["scenes"][0], "say": "It talks."}}}
     writer.revise(d2, engine.load(d2), "make Maya blonde")
