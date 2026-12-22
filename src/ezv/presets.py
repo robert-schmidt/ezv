@@ -19,23 +19,25 @@ FORMATS = {
                   "about": "4:5 feed video (Instagram/Facebook feed, ads)"},
 }
 
-MODES = {
-    "low": {"res": 720, "max_cost": 1.0, "moving": 0.25, "image_model": "black-forest-labs/flux-3-image-klein",
-            "image_res": "1K", "llm": "deepseek/deepseek-v4.1-flash", "effort": "low", "research": False, "edit": False, "talk": "still", "sfx": False, "polish": 0, "thumbs": 1,
+LOOKUP = "anthropic/claude-haiku-5.5"  # reads the web for the writer: a twentieth of a writer model's price for finding facts and their links
+
+MODES = {  # models chosen on price and on the public rankings of 2026-12-21 (arena.ai, artificialanalysis.ai)
+    "low": {"res": 720, "max_cost": 1.0, "moving": 0.25, "image_model": "meta/muse-image-2",
+            "image_res": "1K", "llm": "deepseek/deepseek-v4.1-flash-1214", "effort": "low", "research": False, "edit": False, "talk": "still", "sfx": False, "polish": 0, "thumbs": 1,
             "video_res": "480p", "tts_model": "elevenlabs/eleven-flash-v2.5", "stretch": 1.25,
             "about": "drafts and volume: 720p, mostly animated stills, 480p clips bought short and slowed, cheapest models, about $0.15-1 a short"},
-    "medium": {"res": 1080, "max_cost": 4.0, "moving": 0.5, "video_res": "720p", "image_model": "openai/gpt-5.4-image-2",
-               "image_res": "2K", "llm": "anthropic/claude-sonnet-5.5", "effort": "medium", "research": True, "edit": True, "talk": "lipsync", "sfx": True, "polish": 0, "thumbs": 2,
+    "medium": {"res": 1080, "max_cost": 4.0, "moving": 0.5, "video_res": "720p", "image_model": "meta/muse-image-2",
+               "image_res": "2K", "llm": "anthropic/claude-sonnet-5.6", "effort": "medium", "research": True, "edit": True, "talk": "lipsync", "sfx": True, "polish": 0, "thumbs": 2,
                "about": "the default: 1080p, half the scenes move, web research, lip-synced characters, about $1-4 a short"},
-    "high": {"res": 1440, "max_cost": 15.0, "moving": 0.8, "video_res": "1080p", "image_model": "openai/gpt-5.4-image-2",
-             "image_res": "2K", "llm": "anthropic/claude-opus-5.5", "effort": "high", "research": True, "edit": True, "talk": "lipsync", "sfx": True, "polish": 1, "thumbs": 3,
+    "high": {"res": 1440, "max_cost": 15.0, "moving": 0.8, "video_res": "1080p", "image_model": "openai/gpt-image-2.5-sunburst",
+             "image_res": "2K", "llm": "anthropic/claude-opus-5.6", "effort": "high", "research": True, "edit": True, "talk": "lipsync", "sfx": True, "polish": 1, "thumbs": 3,
              "about": "hero pieces: 1440p, most scenes are AI clips, best models, voice polish, up to $15"},
 }
 # first model in the list that OpenRouter lists (and you don't deny) wins; pin one with --video-model
 VIDEO_PREFS = {
     "low": ["x-ai/grok-imagine-video-1.5-lite", "alibaba/wan-3.0", "bytedance/seedance-2.0-mini"],
-    "medium": ["alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5", "bytedance/seedance-2.5-flash", "x-ai/grok-imagine-video-1.5-lite"],
-    "high": ["alibaba/wan-3.0-prime", "bytedance/seedance-2.5", "runway/gen-4.5", "alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5"],
+    "medium": ["alibaba/happywan", "alibaba/wan-3.0", "x-ai/grok-imagine-video-1.5", "bytedance/seedance-2.5-flash", "x-ai/grok-imagine-video-1.5-lite"],
+    "high": ["alibaba/happywan", "alibaba/wan-3.0", "bytedance/seedance-2.5", "runway/gen-4.5", "x-ai/grok-imagine-video-1.5"],  # the -prime models are the same ones, faster and 40% dearer
 }
 # avatar-6 and its turbo (half the price) lip-sync our own voice track; avatar-iv speaks in a HeyGen voice
 TALK_PREFS = {"high": ["heygen/heygen-avatar-6", "heygen/heygen-avatar-6-turbo", "heygen/avatar-iv"]}
@@ -54,7 +56,8 @@ SETTINGS = {  # key: (type, help). Every one can be set with --set key=value (or
     "video_model": (str, "OpenRouter video model id (image-to-video and text-to-video)"),
     "video_res": (str, "AI clip resolution: 480p, 720p, 1080p (upscaled in the render)"),
     "talk_model": (str, "lip-sync model for talking characters"),
-    "talk": (str, "talking characters: lipsync (an AI clip of them speaking) or still (their portrait, animated)"),
+    "talk": (str, "talking characters: lipsync (an AI clip of each speaking its line), acted (a whole exchange filmed as one take, picture and speech "
+                  "together, up to 45 s: the best acting, in the video model's own voices) or still (their portrait, animated)"),
     "tts_model": (str, "OpenRouter text-to-speech model id"),
     "voice": (str, "narrator voice name (ezv options voices)"),
     "llm": (str, "OpenRouter model that researches and writes the script"),

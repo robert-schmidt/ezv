@@ -242,7 +242,7 @@ WORDS = [("No, only music", {"words": "none", "captions": "none"}), ("Someone sp
 def motion_usd(plan, moving) -> float:
     """About what the pictures and clips cost with this share of scenes moving: the price on the motion question's options."""
     st, dc = plan["settings"], plan["dice"]
-    usd_s = api.video_usd_s(api.model("video", st["video_model"]), st["video_res"]) or 0.12
+    usd_s = engine.clip_usd_s(st)
     return dc["scenes"] * engine.still_usd(st["image_model"]) + moving * dc["seconds"] * usd_s / st.get("stretch", 1)
 
 
@@ -323,18 +323,24 @@ def script_usd(st, idea="") -> float:
     length costs more); the real figure lands in cost.log."""
     p = api.model("text", st["llm"]).get("pricing") or {}
     one = (len(GUIDE) / 4 + 1500 + len(idea) / 4) * float(p.get("prompt") or 1e-6) + (6000 + len(idea) / 3) * float(p.get("completion") or 4e-6)
-    return round(one * (2 if st.get("edit") else 1) + (0.03 + one / 2 if st.get("research") else 0), 4)
+    return round(one * (2 if st.get("edit") else 1) + (0 if not st.get("research") else 0.03 + one / 2 if st["mode"] == "high" else 0.05), 4)
 
 
 def budget_lines(plan) -> list:
     st, dc = plan["settings"], plan["dice"]
-    usd_s = api.video_usd_s(api.model("video", st["video_model"]), st["video_res"]) or 0.12
-    talk_s = api.video_usd_s(api.model("video", st["talk_model"]), "1080p") or 0.1
+    usd_s = engine.clip_usd_s(st)
+    talk_s, least = engine.talk_usd_s(st), min([x for x in api.model("video", st["video_model"]).get("supported_durations") or [5] if x > 0] or [5])
     fixed = dc["scenes"] * engine.still_usd(st["image_model"]) + dc["seconds"] * 2.5 * 6 * api.tts_usd_char(st["tts_model"]) + 0.15
     room = max(0.0, st["max_cost"] * 0.85 - fixed)
     out = [f"- Budget: ${st['max_cost']:.2f} for everything. Stills cost ~${fixed / max(dc['scenes'], 1):.2f} each; "
-           f"AI clips (video/t2v) cost ${usd_s:.3f}/s and bill at least ~5 s each: at most ~{int(room / usd_s)} s of AI clips in total."]
-    if st.get("talk") == "lipsync":
+           f"AI clips (video/t2v) cost ${usd_s:.3f}/s and bill at least {least} s each: at most ~{int(room / usd_s)} s of AI clips in total."]
+    if st.get("talk") == "acted":
+        out.append(f"- Talk scenes are ACTED, ${talk_s:.2f}/s out of that budget (~{int(room / talk_s)} s if you used no clips): the talk scenes that follow each other in one "
+                   "'place' are filmed as one take of up to 45 s, picture and speech together, each scene a shot of it. So write dialogue as scenes: 2 to 6 talk scenes in a "
+                   "row, one line each of at most 12 words, everyone present in every 'cast', and an 'action' that is acting you can see (brows, eyes, mouth, hands), "
+                   "never the name of a feeling. The place's 'blocking' says who is frame-left and who frame-right, and what each one holds or sits at. Where the type guide "
+                   "wants one person per talk scene or longer turns, this wins.")
+    elif st.get("talk") == "lipsync":
         out.append(f"- Lip-synced talk scenes cost ${talk_s:.2f}/s of speech and share that budget (~{int(room / talk_s)} s if you used no clips).")
     else:
         out.append("- Talk scenes are cheap in this mode (the speaker's portrait, animated): use them freely for dialogue.")
@@ -402,7 +408,17 @@ def research(d, plan, idea) -> str:
     q = (f"Research this for a short {plan['dice']['type']} video: {idea[:6000]}\nToday is {time.strftime('%Y-%m-%d')}. Find the key facts, numbers "
          "(with units and dates), names, a surprising angle and one counterpoint. Markdown: '## Facts' as bullets, each ending with its source URL; "
          "'## Angle'; '## Sources' (title + URL). Only facts you found in sources; mark anything uncertain.")
-    text = api.chat(d, st["llm"], [{"role": "user", "content": q}], st["max_cost"], est=0.08, web=True, what="research")
+    llm = st["llm"] if st["mode"] == "high" or config.denied(presets.LOOKUP) else presets.LOOKUP
+    try:  # max_tokens: OpenRouter sets aside the most a call could cost, and refuses it when the credit is below that
+        text = api.chat(d, llm, [{"role": "user", "content": q}], st["max_cost"], est=0.08, web=True, what="research", max_tokens=8000, effort="medium")
+    except RuntimeError as e:  # a script without research says so and names no numbers; the check warns where it does
+        print(f"  ! no research: {str(e)[:160]}")
+        text = ""
+    if text.strip() and "http" not in text:
+        print("  ! no research: the answer names no source, so nothing in it is used")
+    if "http" not in text:
+        st["research"] = False
+        return ""
     (d / "research.md").write_text(f"# Research: {' '.join(idea.split())[:120]}\n\n{text}\n")
     print(f"research ✓ {d / 'research.md'}")
     return text

@@ -1,7 +1,7 @@
 {
   "name": "ezv-app",
   "productName": "ezv",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "ezv for the desktop: one line in, a finished video out. A window onto the ezv command line.",
   "author": "Robert Schmidt",
   "license": "MIT",

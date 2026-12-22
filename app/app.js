@@ -80,7 +80,7 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
-const NEEDS_CLI = [0, 7, 0];  // the command line this version of the app was made for; an older one still works, with less
+const NEEDS_CLI = [0, 8, 0];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {
@@ -547,7 +547,9 @@ function renderChange() {
     box.innerHTML = `<h2>Change something</h2><p class="from">Changing a written video needs a newer ezv command line than ${esc(S.app.version || 'this one')}. <button data-view="settings">Update it in Settings</button></p>`;
     return;
   }
+  const flawed = (c?.scenes || []).filter((s) => s.problems?.length).map((s) => s.n + 1);
   box.innerHTML = `<h2>Change something</h2>
+    ${flawed.length ? `<p>ezv looked at the finished clips and may have found something wrong in scene ${esc(flawed.join(', '))}. Open the scenes to read what, and tick the ones to make again.</p>` : ''}
     <form id="revise"><textarea name="change" rows="2" required placeholder="Say what to change: make the opening shorter, set scene 3 at night, a calmer voice"></textarea>
       <p class="row"><button class="primary">Rewrite it</button><button type="button" data-act="scenes">Edit the scenes yourself</button>
         ${c?.undo ? '<button type="button" class="quiet" data-act="undo">Undo the last change</button>' : ''}</p></form>
@@ -567,6 +569,7 @@ function renderScenes() {
     return `<fieldset class="scene"><legend>Scene ${i + 1}, ${esc(KINDS[s.show] || s.show)}${made.todo?.length ? `<span>to make: ${esc(made.todo.join(', '))}</span>` : ''}</legend>
       ${made.still ? `<img src="${esc(media(S.slug, made.still, stamp))}" alt="The picture of scene ${i + 1}" loading="lazy">` : '<i></i>'}
       <div>${field(i, s, 'say', 'Says', 2)}${field(i, s, 'text', 'Text on screen', 0)}${field(i, s, 'prompt', 'Shows', 3)}${field(i, s, 'action', 'What moves', 0)}
+        ${made.problems?.length ? `<p class="hint">ezv looked at this clip and saw: ${esc(made.problems.join('; '))}</p>` : ''}
         ${drawn ? `<label class="tick"><input type="checkbox" name="redo-${i}"> Make this ${s.show === 't2v' ? 'clip' : s.show === 'video' ? 'picture and its clip' : 'picture'} again from the same words</label>` : ''}</div>
     </fieldset>`;
   }).join('')}

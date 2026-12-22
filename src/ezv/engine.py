@@ -10,7 +10,9 @@ videos/<slug>/plan.json   the source of truth (ezv guide documents it)
 """
 import base64
 import difflib
+import itertools
 import json
+import math
 import random
 import re
 import shutil
@@ -21,13 +23,14 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import api, config, presets
+from . import api, config, dice, presets
 from .api import h, save
 
+ACTOR = "alibaba/happywan"  # talk=acted: films a whole exchange, picture and speech together, 2 to 45 s in one take
 TALK_AUDIO = ("heygen/heygen-avatar-6", "heygen/heygen-avatar-6-turbo")  # lip-sync models that take our own voice track
 SCRIBE = "elevenlabs/scribe-v2"
 SFX_MODEL = "bytedance-seed/seed-audio-1-0"
-IMAGE_FALLBACK = "openai/gpt-5.4-image-2"
+IMAGE_FALLBACK = "openai/gpt-image-2.5-sunburst"
 NO_TEXT = " No text, captions, letters, logos or watermarks."
 GAP, CHAPTER_GAP = 0.3, 0.9  # seconds of air after a take, and before a chapter
 WRITER_CHAPTERS = re.compile(r"\n*^chapters:?\s*$|^\s*\(?\d{1,2}:\d{2}(?::\d{2})?\)?\s.*$", re.M | re.I)
@@ -126,8 +129,62 @@ def talk_own_voice(plan) -> bool:
 
 
 def is_lipsync(plan, s) -> bool:
-    return s.get("show") == "talk" and S(plan).get("talk") == "lipsync"
+    return s.get("show") == "talk" and S(plan).get("talk") in ("lipsync", "acted")
 
+
+def acting(plan) -> bool:
+    return S(plan).get("talk") == "acted"
+
+
+def act_secs(plan, s) -> float:  # half seconds, with room to breathe: a line squeezed into its shot loses words
+    return max(2.0, math.ceil(est_secs(plan, s) * 2 + 0.8) / 2)
+
+
+def acts(plan) -> list:
+    """talk=acted: the talk scenes that follow each other in one place are the shots of one take of up to 45 s, so the faces, the voices
+    and the light hold from line to line, and the one who listens is there too."""
+    out, last = [], None
+    for s in plan["scenes"]:
+        if s.get("show") == "talk":
+            if not last or s.get("chapter") or s.get("place") != last.get("place") or sum(act_secs(plan, x) for x in [*out[-1], s]) > 45:
+                out.append([])
+            out[-1].append(s)
+        last = s if s.get("show") == "talk" else None
+    return out
+
+
+def act_brief(d, plan, act) -> tuple[str, list]:
+    """What the video model is told for one take, and the pictures it is shown: who is who and where things stand, said once; then every
+    shot with its time, framing, acting and line, word for word. The form comes from 1-minute sketches made this way: a face, a side or
+    an object that is not fixed at the top changes between shots."""
+    chars, p, lang = characters(plan), place_of(plan, act[0]), S(plan).get("language") or "English"
+    who = [c for c in dict.fromkeys(c for s in act for c in [s.get("speaker"), *cast_of(s)]) if c in chars]
+    name = lambda c: chars[c].get("name") or c
+    accent = "" if lang == "English" else "American|British|Australian|transatlantic"  # the voices are described for English speech
+    timbre = lambda c: re.sub(rf"\b(?:{accent}),? ?", "", dice.VOICES.get(chars[c].get("voice"), "")).strip(", ") if accent else dice.VOICES.get(chars[c].get("voice"), "")
+    out = ["CAST"] + [f"{name(c)} is the person in @Image{n}, with the same face, hair and clothes in every shot: {chars[c].get('look', '')}."
+                      + (f" Voice: {v}." if (v := ", ".join(x for x in (timbre(c), chars[c].get("delivery")) if x)) else "") for n, c in enumerate(who, 1)]
+    if p:
+        out += ["SET", f"@Image{len(who) + 1} is the place, empty: {p['look']}. " + (f"{p['blocking']}. " if p.get("blocking") else "")
+                + "Everyone keeps their side of the frame and every object stays where it is, in every shot."]
+    out, t = out + ["SHOTS"], 0.0
+    for s in act:
+        a, t = t, t + act_secs(plan, s)
+        how = ", ".join([*re.findall(r"\[([^\]]+)\]", s["say"]), *([s["delivery"]] if s.get("delivery") else [])])
+        cam = CAMERAS.get(s.get("camera", ""), s.get("camera", ""))
+        out.append(f"[{a:g}-{t:g} s] " + " ".join(x.rstrip(". ") + "." for x in (SHOTS.get(s.get("shot"), s.get("shot")) or "", s.get("prompt") or "", s.get("action") or "", cam and f"Camera: {cam}") if x)
+                   + f' {name(s["speaker"])}, seen three-quarters with the lips in view, says in {lang}' + (f" ({how})" if how else "") + f': "{spoken(s["say"])}"')
+    said = " ".join(s["say"] for s in act)
+    pron = "; ".join(f'"{k}" sounds like "{v}"' for k, v in (plan.get("pron") or {}).items() if re.search(_pron_re(k), said))
+    out += [f"SOUND: native {lang} speech at an unhurried pace. Every line is said once, whole, in this order, by the person named, while the others listen. "
+            "Under it only the natural sound of the place. The last shot holds on the face for a moment after the last word." + (f" Say: {pron}." if pron else ""),
+            f"LOOK: {style(plan)}. Plain, unlettered surroundings."]
+    return "\n".join(out), [char_path(d, plan, c) for c in who] + ([place_path(d, plan, act[0]["place"])] if p else [])
+
+
+def act_path(d, plan, act):
+    text, refs = act_brief(d, plan, act)
+    return d / "clips" / f"act_{h(text, *[r.name for r in refs], ACTOR, S(plan)['video_res'], S(plan)['aspect'], *[x for s in act for x in again(s)])}.mp4"
 
 def voiced(plan, s) -> bool:  # narrated by our TTS (a HeyGen-voiced talk clip speaks for itself)
     return bool(s.get("say")) and not (is_lipsync(plan, s) and not talk_own_voice(plan))
@@ -267,6 +324,9 @@ def clip_path(d, plan, s):
     if s["show"] == "t2v":
         more = ([s["shot"]] if s.get("shot") else []) + ([place_of(plan, s).get("look", "")] if place_of(plan, s) else []) + again(s)
         return d / "clips" / f"t2v_{h(s['prompt'], s.get('action', ''), cam, style(plan), vm, vr, S(plan)['aspect'], *more)}.mp4"
+    if s["show"] == "talk" and acting(plan):  # its shot of the take
+        act = next(a for a in acts(plan) if any(x is s for x in a))
+        return (f := act_path(d, plan, act)).with_name(f"{f.stem}_{next(k for k, x in enumerate(act) if x is s):02d}.mp4")
     if s["show"] == "talk":
         return d / "clips" / f"talk_{h(img_path(d, plan, s).name, s['say'], S(plan)['talk_model'], *voice_of(plan, s))}.mp4"
     return d / "clips" / f"{h(img_path(d, plan, s).name, s.get('action', ''), cam, vm, vr)}.mp4"
@@ -400,12 +460,24 @@ def still_usd(model, paid=None) -> float:
         seen = json.loads(f.read_text()) if f.exists() else {}
         if paid:
             save(f, json.dumps(seen | {model: paid}).encode())
-    return paid or seen.get(model) or (0.06 if "gpt" in model else 0.03)
+    return paid or seen.get(model) or (0.05 if "gpt" in model else 0.01 if "muse" in model else 0.03)
 
 
 def stretch(plan, s=None) -> float:
     """How far an AI clip may be slowed to cover its scene (settings.stretch); a clip that keeps its own sound is never slowed."""
     return 1.0 if s and s.get("sound") else max(1.0, float(S(plan).get("stretch") or 1))
+
+
+def clip_usd_s(st) -> float:
+    """$ per second of AI clip with these settings, at the model's own resolution nearest to settings.video_res."""
+    m = api.model("video", st["video_model"])
+    return api.video_usd_s(m, api.video_res(m, st["video_res"])) or 0.12
+
+
+def talk_usd_s(st) -> float:
+    """$ per second of a character talking on screen (settings.talk: acted, else lip-sync)."""
+    m = api.model("video", ACTOR if st.get("talk") == "acted" else st["talk_model"])
+    return api.video_usd_s(m, api.video_res(m, st["video_res"]) if st.get("talk") == "acted" else "1080p") or 0.1
 
 
 def estimate(plan, d=None) -> dict:
@@ -414,15 +486,16 @@ def estimate(plan, d=None) -> dict:
     st, sc, root = S(plan), plan["scenes"], d or Path(".")
     need = (lambda f: True) if d is None else (lambda f: not f.exists())
     vm = api.model("video", st["video_model"])
-    usd_s = api.video_usd_s(vm, st["video_res"]) or 0.12
-    talk_s = api.video_usd_s(api.model("video", st["talk_model"]), "1080p") or 0.1
+    usd_s = clip_usd_s(st)
+    talk_s = talk_usd_s(st)
     least = min([x for x in (vm.get("supported_durations") or [5]) if x > 0] or [5])
     pic = {f.name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo") and need(f := img_path(root, plan, s))}
     sets = [p for p in places(plan) if any(s.get("place") == p and s.get("show") in DRAWN + ("t2v",) for s in sc) and need(place_path(root, plan, p))]
     faces = [c for c in seen(plan) if need(char_path(root, plan, c))]
     img_usd = still_usd(st["image_model"])
     clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v") and need(clip_path(root, plan, s)))
-    talk = sum(max(2, est_secs(plan, s)) * talk_s for s in sc if is_lipsync(plan, s) and need(clip_path(root, plan, s)))
+    talk = talk_s * (sum(math.ceil(sum(act_secs(plan, s) for s in a)) for a in acts(plan) if need(act_path(root, plan, a))) if acting(plan) else
+                     sum(max(2, est_secs(plan, s)) for s in sc if is_lipsync(plan, s) and need(clip_path(root, plan, s))))
     said = [t for t in takes(plan) if need(root / "audio" / f"{take_id(plan, t)}.mp3")]  # a take is paid for whole: one changed line reads its paragraph again
     cues = {s["sfx"] for s in sc if s.get("sfx") and need(root / "sfx" / f"{h(s['sfx'])}.mp3")} if st.get("sfx") else ()
     out = {"images": (len(pic) + len(faces) + len(sets)) * img_usd, "clips": clips, "lipsync": talk,
@@ -443,6 +516,8 @@ def scenes(d, plan) -> list:
         clip = clip_path(d, plan, s) if s.get("show") in ("video", "t2v") or is_lipsync(plan, s) else None
         made = {"voice": audio_path(d, plan, s) if voiced(plan, s) else None, "picture": None if s.get("file") or s.get("photo") else still, "clip": clip}
         out.append({"n": i, "still": rel(still), "clip": rel(clip), "todo": [k for k, f in made.items() if f and not f.exists()]})
+        if clip and clip.exists() and (qa := clip.with_suffix(".qa.json")).exists() and (bad := json.loads(qa.read_text())):
+            out[-1]["problems"] = bad  # what the look at the finished clip found (clips())
     return out
 
 
@@ -511,11 +586,15 @@ def check(d, plan, online=True) -> bool:
                 E("chart needs labels and values of the same length")
             if not (s.get("source") or c.get("source")):
                 warns.append(f"scene {i}: chart without a 'source'")
+        if show == "talk" and acting(plan) and (n := len(spoken(s.get("say", "")).split())) > 15:
+            warns.append(f"scene {i}: {n} words in one acted shot: over ~12 the actor hurries or drops some, so split the line over two shots")
         if show == "stat" and not s.get("source"):
             warns.append(f"scene {i}: stat without a 'source'")
         n = len(spoken(s.get("say", "")).split())
         if show in ("video", "t2v") and n > 40:
             warns.append(f"scene {i}: {n} words over one AI clip (~{n / wpm(plan) * 60:.0f} s): split it so the picture changes")
+    if acting(plan) and config.denied(ACTOR):
+        errs.append(f"talk=acted films with {ACTOR}, which your config does not allow (deny_models): set talk to lipsync or still")
     for cid, c in characters(plan).items():
         if not (c.get("look") or c.get("ref")):
             errs.append(f"character '{cid}' needs a 'look' (or a 'ref' image)")
@@ -587,7 +666,7 @@ def check(d, plan, online=True) -> bool:
             if cap is not None and cap < left["total"]:  # ponytail: a warning, the estimate runs high; past the limit OpenRouter stops the run (api.Blocked)
                 warns.append(f"the OpenRouter key's own spending limit has ${max(cap, 0):.2f} left, less than this needs: it stops midway unless "
                              "you raise it at openrouter.ai/settings/keys (what is made by then is kept)")
-            if left.get("lipsync") and credit < 15:  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
+            if left.get("lipsync") and not acting(plan) and credit < 15:  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
                 warns.append(f"lip-sync: OpenRouter reserves a worst-case amount per avatar job and may refuse it at ${credit:.2f} credit "
                              "(those lines then play as animated portraits); ~$15+ credit avoids it")
         except Exception as e:
@@ -824,6 +903,17 @@ def ref_image(f) -> dict:
     return {"type": "image_url", "image_url": {"url": api.data_url(f, "image/png" if Path(f).suffix == ".png" else "image/jpeg")}}
 
 
+def image_size(model, aspect, st) -> dict:
+    """What asks a model for a picture's size. OpenAI's ignore 'resolution' (a "2K" still came back 1536 px long) and take pixels, and
+    left to choose their own quality charged $0.004 to $0.14 for the same kind of still: it is always said."""
+    res = st.get("image_res", "2K")
+    if not model.startswith("openai/"):
+        return {"resolution": res, "aspect_ratio": aspect}
+    a, b = (int(x) for x in aspect.split(":"))
+    big = {"size": "x".join(str(round(2048 * x / max(a, b) / 16) * 16) for x in (a, b))} if res != "1K" else {"aspect_ratio": aspect}
+    return big | {"quality": "medium"}  # high costs about four times as much
+
+
 def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
     """One still → f (cached; the raw download is kept until converted, so a failed conversion never bills twice)."""
     if f.exists():
@@ -832,7 +922,7 @@ def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
     model, aspect = model or st["image_model"], aspect or near_aspect(st["aspect"])
     raw = d / "img" / (f.name + ".raw")
     if not raw.exists():
-        body = {"model": model, "prompt": prompt, "resolution": st.get("image_res", "2K"), "aspect_ratio": aspect}
+        body = {"model": model, "prompt": prompt} | image_size(model, aspect, st)
         if refs:
             body["input_references"] = [ref_image(r) for r in refs]
         api.guard(d, st["max_cost"], still_usd(model), f"image {f.name}")
@@ -905,6 +995,23 @@ GATE = ("This still is about to be animated by an AI video model, which costs ma
         'Return only JSON: {{"problems": ["short and concrete"]}}, with an empty list if it is fine.')
 
 
+CLIP_LOOK = ("These are 4 frames of one {secs:.0f} s shot made by an AI video model, first to last (left to right, then down). It was asked for:\n{brief}\n\n"
+             "List only defects a viewer would notice as it plays: a face, clothes, an object or a person that changes, doubles, melts or vanishes between "
+             "the frames, malformed hands or limbs, garbled text or logos, the wrong people, the thing asked to happen missing or backwards. Style, taste "
+             "and what frames cannot show (speed, sound) are not defects, nor is something the framing leaves outside a close shot, nor a speaker's moving mouth. "
+             'Return only JSON: {{"problems": ["short and concrete"]}}, with an empty list if it is fine.')
+
+
+def flaws(d, st, ask, jpg, what) -> list | None:
+    """What the writer model finds wrong in a picture. None: not looked at (a model that takes no pictures, no budget left)."""
+    try:
+        text = api.chat(d, st["llm"], [{"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + base64.b64encode(jpg).decode()}}]}], st["max_cost"], est=0.01, what=what, max_tokens=4000, effort="low")
+        return [str(x) for x in json.loads(text[text.find("{"):text.rfind("}") + 1]).get("problems") or []]
+    except (RuntimeError, ValueError, AttributeError) as e:
+        print(f"  ! {what}: not looked at ({str(e)[:90]})")
+
+
 def gate(d, plan, todo):
     """Before a still is paid to move (image-to-video, lip-sync), and when it changes the author's own picture, the writer model looks at it
     against its brief (settings.gate). One with defects is drawn again, once, with what was wrong said in the prompt. The verdict is
@@ -919,12 +1026,9 @@ def gate(d, plan, todo):
         small = subprocess.run(["ffmpeg", "-v", "error", "-i", str(img), "-vf", "scale=768:768:force_original_aspect_ratio=decrease", "-q:v", "4", "-f", "mjpeg", "-"],
                                capture_output=True, check=True).stdout
         ask = GATE.format(brief=image_prompt(plan, s), talk=", a face hidden, turned away or too small to lip-sync" if s["show"] == "talk" else "")
-        try:
-            text = api.chat(d, st["llm"], [{"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {
-                "url": "data:image/jpeg;base64," + base64.b64encode(small).decode()}}]}], st["max_cost"], est=0.01, what="gate", effort="low")
-            problems = [str(x) for x in json.loads(text[text.find("{"):text.rfind("}") + 1]).get("problems") or []]
-        except (RuntimeError, ValueError, AttributeError) as e:
-            return print(f"  ! still not looked at ({str(e)[:90]})")
+        problems = flaws(d, st, ask, small, "gate")
+        if problems is None:
+            return
         if problems:
             print(f"  scene {next(i for i, x in enumerate(plan['scenes']) if x is s)}: still drawn again ({'; '.join(problems)[:140]})")
             old = img.rename(img.with_suffix(".old"))
@@ -1007,16 +1111,51 @@ def lipsync(d, plan, s, f):
     save(f.with_suffix(".json"), json.dumps(transcribe(d, f, f.stem)).encode())
 
 
+def act(d, plan, shots_):
+    """One take of an exchange (talk=acted) → a clip and its caption words for each of its scenes. It is cut where the lines change,
+    on the take's own picture cut when there is one near."""
+    st, f, (text, refs) = S(plan), act_path(d, plan, shots_), act_brief(d, plan, shots_)
+    if not f.exists():
+        m, secs = api.model("video", ACTOR), min(45, math.ceil(sum(act_secs(plan, s) for s in shots_)))
+        fits = m.get("supported_aspect_ratios") or [st["aspect"]]
+        api.video_job(d, {"model": ACTOR, "resolution": api.video_res(m, st["video_res"]), "duration": secs, "prompt": text, "generate_audio": True,
+                          "aspect_ratio": st["aspect"] if st["aspect"] in fits else near_aspect(st["aspect"]),
+                          "seed": int(h(d.name)[:7], 16),  # one seed a video: voices and looks closer from take to take
+                          "input_references": [ref_image(r) for r in refs]}, f, secs * talk_usd_s(st), st["max_cost"])
+    js, says, at = f.with_suffix(".json"), [s["say"] for s in shots_], [0.0]
+    if not js.exists():
+        save(js, json.dumps(transcribe(d, f, f.stem)).encode())
+    words = [w for w in respell(says, unpron(plan, json.loads(js.read_text()))) if w.get("type", "word") == "word"]
+    if (r := heard(says, words)) < 0.8:
+        print(f"  ! '{says[0][:40]}…': only {r:.0%} of the lines came out as written: listen to it before you post, and raise the scene's 'redo' to film it again")
+    end, planned = min(probe(f), words[-1]["end"] + 0.8 if words else 1e9), list(itertools.accumulate(act_secs(plan, s) for s in shots_))
+    seen_, lines = shots(f), cuts(says, words, fps(plan))[0]
+    for t in lines if len(lines) == len(says) - 1 else [x * end / planned[-1] for x in planned[:-1]]:
+        t = min((c for c in seen_ if abs(c - t) < 0.7), key=lambda c: abs(c - t), default=t)
+        at.append(max(t, at[-1] + 0.5))
+    at.append(max(end, at[-1] + 0.5))
+    even = f.with_name(f"tmp_{f.stem}.mp4")  # as loud as the narration
+    ff("-i", f, "-c:v", "copy", "-af", "loudnorm=I=-20:TP=-2", "-ar", "48000", "-c:a", "aac", "-b:a", "256k", even)
+    for s, a, b in reversed(list(zip(shots_, at, at[1:]))):  # the first last: its clip there means they all are
+        out = clip_path(d, plan, s)
+        save(out.with_suffix(".json"), json.dumps([w | {"start": round(w["start"] - a, 3), "end": round(w["end"] - a, 3)} for w in words if a <= w["start"] < b]).encode())
+        ff("-ss", f"{a:.3f}", "-i", even, "-t", f"{b - a:.3f}", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", tmp := out.with_name("tmp_" + out.name))
+        tmp.rename(out)
+    even.unlink()
+
+
 def clips(d, plan):
-    st = S(plan)
+    st, film = S(plan), {id(a[0]): a for a in acts(plan)} if acting(plan) else {}
     todo = [s for s in plan["scenes"] if s.get("show") in ("video", "t2v") or is_lipsync(plan, s)]
     if not todo:
         return
+    if film:  # ponytail: an acted scene's still is not used by its take, only by the sheet to review, the thumbnails and the app (a cent each)
+        todo = [s for s in todo if s["show"] != "talk" or id(s) in film]
     if st.get("gate"):
-        gate(d, plan, [s for s in todo if not clip_path(d, plan, s).exists()])
+        gate(d, plan, [s for s in todo if id(s) not in film and not clip_path(d, plan, s).exists()])
     todo = list({clip_path(d, plan, s): s for s in sorted(todo, key=lambda s: scene_secs(d, plan, s))}.values())
     caps = api.model("video", st["video_model"])
-    usd_s = api.video_usd_s(caps, st["video_res"]) or 0.12
+    res, usd_s = api.video_res(caps, st["video_res"]), clip_usd_s(st)
     aspect = st["aspect"] if st["aspect"] in (caps.get("supported_aspect_ratios") or [st["aspect"]]) else near_aspect(st["aspect"])
     if aspect not in (caps.get("supported_aspect_ratios") or [aspect]):
         aspect = "9:16" if st["aspect"] in ("9:16", "4:5", "3:4") else "16:9"
@@ -1025,6 +1164,8 @@ def clips(d, plan):
         f = clip_path(d, plan, s)
         if f.exists():
             return
+        if id(s) in film:
+            return act(d, plan, film[id(s)])
         if s["show"] == "talk":
             try:
                 return lipsync(d, plan, s, f)
@@ -1037,7 +1178,6 @@ def clips(d, plan):
         need = scene_secs(d, plan, s) + GAP
         durs = [x for x in (caps.get("supported_durations") or [5]) if x > 0]
         dur = min([x for x in durs if x >= need / stretch(plan, s)] or [max(durs)])  # clips bill whole seconds: one a little short is slowed to fit
-        res = st["video_res"] if st["video_res"] in (caps.get("supported_resolutions") or [st["video_res"]]) else (caps.get("supported_resolutions") or ["720p"])[0]
         cam, t2v, p = CAMERAS.get(s.get("camera", ""), s.get("camera", "")), s["show"] == "t2v", place_of(plan, s)
         # a still already holds the framing and the place: its clip is told only what moves (the video models' own guides)
         prompt = ". ".join(x for x in (t2v and s["prompt"], s.get("action", ""), t2v and SHOTS.get(s.get("shot"), s.get("shot")), cam and f"Camera: {cam}",
@@ -1060,10 +1200,26 @@ def clips(d, plan):
             api.video_job(d, {k: v for k, v in body.items() if k != "input_references"}, f, dur * usd_s, st["max_cost"])
     pmap(one, todo, workers=2)  # OpenRouter reserves credit per in-flight video job
     (d / "out").mkdir(exist_ok=True)
-    for i, s in enumerate(plan["scenes"]):  # QA: 4 frames across each clip
+    grid = "scale=300:-2,tile=4x1" if frame(plan)[0] <= frame(plan)[1] else "scale=480:-2,tile=2x2"
+
+    def look(i):
+        """4 frames of a clip, the first and the last among them (what goes wrong is mostly there by the end), looked at once (settings.gate)
+        against what was asked for. A flaw is said, never paid away: a clip costs many times a still."""
+        s = plan["scenes"][i]
         f = clip_path(d, plan, s) if s.get("show") in ("video", "t2v", "talk") else None
-        if f and f.exists():
-            ff("-i", f, "-vf", f"fps=4/{probe(f):.3f},scale=240:-2,tile=4x1", "-frames:v", "1", d / "out" / f"clip_{i:02d}.jpg")
+        if not (f and f.exists()):
+            return
+        sheet, qa, secs = d / "out" / f"clip_{i:02d}.jpg", f.with_suffix(".qa.json"), probe(f)
+        ff("-i", f, "-vf", f"select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,{max(secs - 0.15, 0.2) / 3:.3f})',{grid}", "-fps_mode", "vfr", "-frames:v", "1", sheet)
+        if st.get("gate") and not qa.exists() and (s["show"] != "talk" or film):
+            who = [f"{c.get('name', k)}: {c.get('look', '')}" for k, c in characters(plan).items() if k in cast_of(s)]
+            says = s["show"] == "talk" and f"{characters(plan).get(s['speaker'], {}).get('name', s['speaker'])} says: \"{spoken(s['say'])}\""
+            brief = ". ".join(x for x in (SHOTS.get(s.get("shot"), s.get("shot")), s.get("prompt"), s.get("action"), says, *who) if x)
+            if (bad := flaws(d, st, CLIP_LOOK.format(secs=secs, brief=brief), sheet.read_bytes(), f"look {i}")) is not None:
+                save(qa, json.dumps(bad).encode())
+        if qa.exists() and (bad := json.loads(qa.read_text())):
+            print(f"  ! scene {i}: {'; '.join(bad)[:200]} (see out/{sheet.name}; raise its 'redo' to make it again)")
+    pmap(look, range(len(plan["scenes"])))
     print(f"clips ✓ {len(todo)} → out/clip_<scene>.jpg")
 
 
@@ -1274,7 +1430,8 @@ def spoken_words(d, plan, scenes_props, idx):
         f = clip_path(d, plan, s).with_suffix(".json") if is_lipsync(plan, s) and not talk_own_voice(plan) else None
         if f and f.exists():
             sc = at[i]
-            out += [[round(w["start"] + sc["from"] / F, 3), round(w["end"] + sc["from"] / F, 3), w["word"].strip(), 1]
+            who = min(order.index(s["speaker"]), 3) if s.get("speaker") in order else 1
+            out += [[round(w["start"] + sc["from"] / F, 3), round(w["end"] + sc["from"] / F, 3), w["word"].strip(), who]
                     for w in json.loads(f.read_text()) if w.get("type", "word") == "word" and w["word"].strip()]
     return sorted(out)
 
@@ -1300,9 +1457,12 @@ def timeline(d, plan, only=None, aspect=None):
             dur = s.get("secs") or (est_secs(plan, s) if s.get("say") else 3)
         nxt = plan["scenes"][idx[n + 1]] if n + 1 < len(idx) else {}
         end_of_take = not nxt or nxt.get("chapter") or (voiced(plan, nxt) and voiced(plan, s) and voice_of(plan, nxt) != voice_of(plan, s)) or not voiced(plan, s)
-        slot = dur + (CHAPTER_GAP if nxt.get("chapter") else GAP if end_of_take else 0)
+        film = acting(plan) and s["show"] == "talk"  # the take has its own air, and its shots run on
+        slot = dur + (CHAPTER_GAP if nxt.get("chapter") else GAP if end_of_take and not film else 0)
         sc = {k: v for k, v in s.items() if k not in ("prompt", "action", "src", "query", "photo", "direction", "say", "cast", "sfx", "shot", "place", "beat", "ref")}
         sc |= {"audio": rel(ap) if has_audio else None, "from": round(t * F), "frames": round(slot * F)}
+        if film and n and any(x is s for a in acts(plan) for x in a[1:]):
+            sc.setdefault("transition", "cut")
         if s.get("speaker") in chars and s["show"] == "talk" and not s.get("lower"):
             first = next(j for j, x in enumerate(plan["scenes"]) if x.get("speaker") == s["speaker"] and x["show"] == "talk")
             if first == i:  # name the speaker the first time they appear

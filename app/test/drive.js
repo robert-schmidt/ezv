@@ -174,6 +174,7 @@ module.exports = async (win, app, asked) => {
     await click('#change [data-act=scenes]');
     await until('the scenes', `document.querySelectorAll('.scene').length > 5 && document.querySelector('.scene img')?.complete`);
     ok(await js(`return document.querySelectorAll('.scene img').length > 3 && [...document.querySelectorAll('.scene img')].every((i) => i.naturalWidth > 0)`), 'every scene is listed with its picture, its line and what it shows');
+    ok(/may have found something wrong in scene \d/.test(await text('#change')) && /a ninth arm appears/.test(await text('#scenes')), 'a flaw seen in a finished clip is said, on the page and beside its scene');
     await shot('5d-scenes');
     await js(`const f = document.querySelector('#edit'), el = [...f.querySelectorAll('.scene')].find((s) => /, picture/.test(s.querySelector('legend').textContent)).querySelector('textarea[name^=prompt]'); el.value += ' at dusk'; f.requestSubmit()`);
     await until('the price of the change', `document.querySelector('#estimate h2')?.textContent === 'The video is older than its script' && document.querySelector('#estimate .price b')`, 60000);
@@ -319,7 +320,7 @@ module.exports = async (win, app, asked) => {
     await until('settings', `document.querySelector('.needs')`);
     const real = await js(`return S.app.version`);
     await js(`S.app.version = '0.2.3'; renderSettings()`);
-    ok(/older than this app expects \(0\.7\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
+    ok(/older than this app expects \(0\.8\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
     await click('#signin [data-act=login]');
     await until('the note about signing in', `/needs a newer ezv command line than 0\\.2\\.3/.test(document.querySelector('#toast').textContent)`);
     ok(await js(`return !document.querySelector('#signin .live')`), 'and signing in asks for the update instead of failing');

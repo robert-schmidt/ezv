@@ -245,7 +245,7 @@ def test_old_stills_are_kept_and_thumbnails_can_be_free(home, capsys):
     api.save(old, b"paid for")
     assert engine.img_path(d, plan, plan["scenes"][0]) == old  # a still already made stays in use, and the clip made from it
     plan["thumbnails"] = [{"scene": 0, "text": "A jar"}, "a prompt for a generated one"]
-    assert engine.check(d, plan, online=False) and engine.estimate(plan | {"settings": plan["settings"] | {"thumbs": 2}})["thumbs"] == 0.03
+    assert engine.check(d, plan, online=False) and engine.estimate(plan | {"settings": plan["settings"] | {"thumbs": 2}})["thumbs"] == 0.01
     plan["thumbnails"] = [{"scene": 4}]
     assert not engine.check(d, plan, online=False) and "thumbnail 1" in capsys.readouterr().out
 
@@ -770,3 +770,85 @@ def test_a_clip_openrouter_took_is_fetched_not_bought_again(home, monkeypatch):
     call.up = True
     api.video_job(d, {"model": "m"}, f, 0.3)
     assert bought == [1] and f.read_bytes() == b"mp4" and not f.with_name("c.mp4.job").exists() and api.spent(d) == 0.3
+
+
+def test_every_price_name_and_the_nearest_resolution():
+    usd = lambda skus, res="720p", **m: api.video_usd_s({"pricing_skus": skus} | m, res)
+    assert usd({"duration_seconds_480p": "0.05", "duration_seconds_720p": "0.1", "input_video_seconds_720p": "9"}) == 0.1
+    assert usd({"cents_per_video_output_second_720p": "3", "cents_per_image_input": "50"}) == 0.03
+    assert usd({"cents_per_second_output": "12"}) == 0.12 and usd({"video_output_seconds_720p": "0.08"}) == 0.08
+    assert usd({"cents_per_second_output_low_720p": "8", "cents_per_second_output_high_720p": "12"}) == 0.12  # the budget is guarded with the dearest tier
+    assert usd({"video_tokens": "0.000001", "video_tokens_1080p": "0.000002"}, "1080p") == round(1920 * 1080 * 24 / 1024 * 2e-6, 4)
+    assert usd({"something_new": "1"}) is None
+    m = {"supported_resolutions": ["480p", "768p", "1080p"]}
+    assert [api.video_res(m, r) for r in ("480p", "720p", "1080p")] == ["480p", "768p", "1080p"] and api.video_res({}, "720p") == "720p"
+    ask = lambda model, **st: engine.image_size(model, "9:16", {"image_res": "2K", "mode": "medium"} | st)
+    assert ask("meta/muse-image-2") == {"resolution": "2K", "aspect_ratio": "9:16"}
+    assert ask("openai/gpt-5.4-image-2") == {"size": "1152x2048", "quality": "medium"}
+
+
+def test_an_exchange_is_acted_in_one_take_and_its_clips_are_looked_at(home, monkeypatch, capsys):
+    d, plan = writer.new("a", "comedy", "short", "medium", {"talk": "acted", "music": "none"}, seed=1)
+    talk = lambda who, say, **k: {"show": "talk", "speaker": who, "cast": ["ana", "dan"], "place": "shop", "say": say, "prompt": f"{who} at the counter", "action": "brows up"} | k
+    plan |= {"title": "T", "style": "film", "characters": {"ana": {"name": "Ana", "look": "red coat", "voice": "lily"}, "dan": {"name": "Dan", "look": "grey hat", "voice": "george"}},
+             "places": {"shop": {"look": "a small shop", "blocking": "Ana left, Dan right"}},
+             "scenes": [{"show": "video", "say": "A shop.", "prompt": "a shop", "action": "the door opens"},
+                        talk("ana", "[sighs] One *coffee* please."), talk("dan", "We sell hats."), talk("ana", "Then one hat with milk."),
+                        {"show": "image", "say": "The end.", "prompt": "a hat"}, talk("dan", "Next!")]}
+    engine.norm(plan)
+    assert [len(a) for a in engine.acts(plan)] == [3, 1] and len(engine.takes(plan)) == 1  # the narrator is still voiced; the actors speak for themselves
+    text, refs = engine.act_brief(d, plan, engine.acts(plan)[0])
+    assert len(refs) == 3 and '(sighs): "One coffee please."' in text and "@Image3 is the place" in text and "Ana left, Dan right" in text
+    sent, looked = [], []
+
+    def job(d_, body, f, est, cap):
+        sent.append(body)
+        f.parent.mkdir(exist_ok=True)
+        three = "CAST" in body["prompt"] and body["duration"] > 4  # pictures that change at 2 s and 4 s
+        cols = [("red", 2), ("blue", 2), ("green", 3)] if three else [("gray", body["duration"])]
+        args = [x for c, s in cols for x in ("-f", "lavfi", "-i", f"color={c}:s=90x160:r=30:d={s}")]
+        n = len(cols)
+        engine.ff(*args, "-f", "lavfi", "-i", f"sine=d={sum(s for _, s in cols)}", "-filter_complex", "".join(f"[{i}:v]" for i in range(n)) + f"concat=n={n}[v]",
+                  "-map", "[v]", "-map", f"{n}:a", "-pix_fmt", "yuv420p", f)
+    says = [("One", .2), ("coffee", .6), ("please.", 1.2), ("We", 2.2), ("sell", 2.5), ("hats.", 3), ("Then", 4.3), ("one", 4.6), ("hat", 4.9), ("with", 5.2), ("milk.", 5.6)]
+    monkeypatch.setattr(api, "video_job", job)
+    monkeypatch.setattr(engine, "transcribe", lambda d_, f, what: [{"word": w, "start": t, "end": t + .25} for w, t in says] if engine.probe(f) > 5 else [])
+    monkeypatch.setattr(api, "chat", lambda d_, m, msgs, cap, **k: looked.append(k["what"]) or json.dumps({"problems": ["the hat becomes a cup"] if k["what"] == "look 2" else []}))
+    for s in plan["scenes"]:
+        api.save(engine.img_path(d, plan, s), b"")
+        engine.ff("-f", "lavfi", "-i", "color=gray:s=90x160:d=1", "-frames:v", "1", engine.img_path(d, plan, s))
+    for r in refs:
+        api.save(r, b"x")
+    before = engine.estimate(plan, d)["lipsync"]
+    assert before > 0.5
+    engine.clips(d, plan)
+    assert ["CAST" in b["prompt"] for b in sent].count(True) == 2 and engine.estimate(plan, d)["lipsync"] == 0
+    a = [engine.clip_path(d, plan, plan["scenes"][i]) for i in (1, 2, 3)]
+    assert [round(engine.probe(f), 1) for f in a] == [2.0, 2.0, 2.7]  # cut on the take's own cuts; the silence after the last word goes
+    assert [w["word"] for w in json.loads(a[1].with_suffix(".json").read_text())] == ["We", "sell", "hats."]
+    assert "look 2" in looked and "gate" in looked and "scene 2: the hat becomes a cup" in capsys.readouterr().out
+    assert [s.get("problems") for s in engine.scenes(d, plan)][:3] == [None, None, ["the hat becomes a cup"]]
+    engine.clips(d, plan)
+    assert len(sent) == 3 and len(looked) == len(set(looked))  # nothing is filmed or looked at twice
+    props, _, _ = engine.timeline(d, plan)
+    sc = props["scenes"]
+    assert sc[1]["sound"] and sc[2]["transition"] == sc[3]["transition"] == "cut" and sc[2]["from"] == sc[1]["from"] + 60 == sc[1]["from"] + sc[1]["frames"]
+    assert {w[2]: w[3] for w in props["words"]}["We"] == 2  # Dan's captions are Dan's
+
+
+def test_research_is_small_capped_and_never_unsourced(home, monkeypatch):
+    d, plan = writer.new("r", "explainer", "short", "medium", seed=1)
+    sent, refuse, says = [], [True], ["- Honey keeps. https://example.org/honey"]
+
+    def call(path, body, **k):
+        sent.append(json.loads(json.dumps(body)))
+        if refuse and refuse.pop():
+            raise RuntimeError("HTTP 400 /chat/completions: tools: not supported")
+        return {"choices": [{"message": {"content": says[0]}}], "usage": {"cost": 0.02}}
+    monkeypatch.setattr(api, "call", call)
+    assert "Honey keeps" in writer.research(d, plan, "honey") and (d / "research.md").exists()
+    assert sent[0]["model"] == presets.LOOKUP and sent[0]["max_tokens"] and sent[0]["tools"][0]["parameters"]["max_uses"] == 5
+    assert "tools" not in sent[1] and sent[1]["plugins"][0]["engine"] == "exa"  # the beta tool refused: the older search
+    says[0] = "Honey keeps for 3000 years, I believe."
+    assert writer.research(d, plan, "honey") == "" and plan["settings"]["research"] is False
+    assert writer.new("s", "story", "short", "medium", seed=1)[1]["settings"]["research"] is False  # made up: nothing to look up

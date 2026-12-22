@@ -3,6 +3,9 @@
  "cues": [
   "\\b(story|stories|tale|fable|fairy ?tale|once upon|adventure|short film|micro-?drama|bedtime)\\b"
  ],
+ "settings": {
+  "research": false
+ },
  "speakers": [
   1,
   3

@@ -176,18 +176,29 @@ def model(kind: str, mid: str) -> dict:
     return next((m for m in catalog(kind) if m["id"] == mid), {})
 
 
+def video_res(m: dict, res: str) -> str:
+    """The model's own resolution nearest to the one asked for: some have 768p and no 720p."""
+    px = lambda r: {"2k": 1440, "4k": 2160}.get(r.lower()) or int(re.sub(r"\D", "", r) or 720)
+    have = m.get("supported_resolutions") or [res]
+    return res if res in have else min(have, key=lambda r: abs(px(r) - px(res)))
+
+
+# the names OpenRouter's price list has for a second of output: cents or dollars, a quality or sound tier, a resolution
+OUTPUT_S = re.compile(r"(cents_)?(?:per_video_output_second|per_second_output|duration_seconds|video_output_seconds)(?:_(?:low|high|with_audio|without_audio))?(?:_(\d+p|[24]k))?", re.I)
+
+
 def video_usd_s(m: dict, res: str) -> float | None:
-    """$ per output second at res, from OpenRouter's published price SKUs (None when the model prices otherwise)."""
-    p = m.get("pricing_skus") or {}
-    if f"duration_seconds_{res}" in p:
-        return float(p[f"duration_seconds_{res}"])
-    if f"cents_per_video_output_second_{res}" in p:
-        return float(p[f"cents_per_video_output_second_{res}"]) / 100
-    if "video_tokens" in p:  # ponytail: Seedance-style token pricing, estimated as w*h*24fps/1024 tokens a second
+    """$ per output second at res, from OpenRouter's published price SKUs (None when the model prices otherwise). Of several tiers the
+    dearest: this is what the budget is guarded with."""
+    p, by = m.get("pricing_skus") or {}, {}
+    if tok := p.get(f"video_tokens_{res}") or p.get("video_tokens"):  # ponytail: Seedance-style token pricing, estimated as w*h*24fps/1024 tokens a second
         w, hh = {"480p": (854, 480), "720p": (1280, 720), "1080p": (1920, 1080)}.get(res, (1280, 720))
-        return round(w * hh * 24 / 1024 * float(p["video_tokens"]), 4)
-    secs = [float(v) for k, v in p.items() if k.startswith("duration_seconds")]
-    return min(secs) if secs else None
+        return round(w * hh * 24 / 1024 * float(tok), 4)
+    for k, v in p.items():
+        if x := OUTPUT_S.fullmatch(k):
+            by.setdefault((x[2] or "").lower(), []).append(float(v) / (100 if x[1] else 1))
+    at = by.get(res.lower()) or by.get("") or sum(by.values(), [])
+    return max(at) if at else None
 
 
 def tts_usd_char(mid: str) -> float:
@@ -208,8 +219,8 @@ def video_job(d: Path, body: dict, f: Path, est: float, cap=None) -> dict:
     t0 = time.time()
     try:
         while job.get("status") not in ("completed", "failed", "cancelled", "expired"):
-            if time.time() - t0 > 1800:
-                raise RuntimeError(f"{body['model']}: no result after 30 min (job {job.get('id')})")
+            if time.time() - t0 > 5400:  # HappyWan can take over half an hour
+                raise RuntimeError(f"{body['model']}: no result after 90 min (job {job.get('id')}); run it again to go on waiting for the same clip")
             time.sleep(10)
             job = call(job.get("polling_url") or f"/videos/{job['id']}")
     except RuntimeError as e:
@@ -230,15 +241,22 @@ def chat(d: Path | None, model_id: str, messages: list, cap=None, est=0.05, web=
     """effort: how much a model that thinks before answering may think (low, medium, high). Left to itself it can spend all of
     max_tokens thinking and answer nothing, which is paid for all the same."""
     body = {"model": model_id, "messages": messages} | ({"reasoning": {"effort": effort}} if effort else {})
-    if web:
-        body["plugins"] = [{"id": "web", "max_results": 6}]
+    if web:  # the model searches in its own words, a few times at most ($0.007 each); a provider's own search cost $0.15 a video in pages read
+        body["tools"] = [{"type": "openrouter:web_search", "parameters": {"engine": "exa", "max_results": 5, "max_uses": 5}}]
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     if max_tokens:
         body["max_tokens"] = max_tokens
     if d is not None:
         guard(d, cap, est, what)
-    r = call("/chat/completions", body, timeout=900)
+    try:
+        r = call("/chat/completions", body, timeout=900)
+    except RuntimeError as e:  # the search tool is in beta at OpenRouter: if it is refused, their older one, which searches once with the prompt
+        if not web or not re.search(r"HTTP 4\d\d", str(e)):
+            raise
+        print(f"  ! {what}: OpenRouter's search tool was refused ({str(e)[:90]}): using its older search")
+        del body["tools"]
+        r = call("/chat/completions", body | {"plugins": [{"id": "web", "engine": "exa", "max_results": 8}]}, timeout=900)
     if d is not None:
         log_cost(d, f"{what} {model_id}", (r.get("usage") or {}).get("cost", est))
     msg = r["choices"][0]["message"]

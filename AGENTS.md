@@ -21,6 +21,9 @@ the same instructions.
   cost estimate: tell the user before medium/high runs) → `ezv run <slug> voice images` → look at `out/stills.jpg` → `ezv run <slug>`.
 - Changing a video that exists: `ezv revise <slug> "<what to change>"` (or edit `plan.json`), then `ezv check <slug>`: `left to pay`
   is the price of the change alone, tell the user before `ezv run <slug>`. `ezv undo <slug>` takes the last change back.
+- People talking to each other (a sketch, a story): `--set talk=acted` films each exchange as one take, picture and speech together
+  (`ezv guide`, "Acted dialogue"). ezv looks at every finished clip and says what is wrong with it (`problems` of a scene in
+  `ezv_check`); it never pays for a second one by itself: tell the user, and raise the scene's `redo` if they want it.
 - `ezv post <slug>` prints what to paste where when the user uploads the video themselves; ezv uploads nothing.
 - Long commands print one line per stage; `ezv status <slug>` shows progress and spend.
 - Budgets are hard (`max_cost`); a `budget:` error means raise it or pick a cheaper mode, nothing made so far is lost.

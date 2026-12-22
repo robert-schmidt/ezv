@@ -3,6 +3,9 @@
  "cues": [
   "\\b(funny|comedy|comedic|hilarious|absurd|silly|parody|satire|satirical|spoof|mockumentary|deadpan|sketch|prank|jokes?)\\b"
  ],
+ "settings": {
+  "research": false
+ },
  "speakers": [
   1,
   2
@@ -51,7 +54,7 @@
   "freeze",
   "vhs"
  ],
- "guide": "Comedy: at least three jokes and one big laugh. Play it straight: the narration never admits it's funny. Punch at the situation, never at real people or groups.",
+ "guide": "Comedy: at least three jokes and one big laugh. Play it straight: the narration never admits it's funny. Punch at the situation, never at real people or groups. The big laugh is the last line: everything it needs was seen or said before it, nothing explains it, and only a held face may follow it. Each scene moves the situation one step; cut any that only repeats the joke.",
  "rules": [
   "No real people, no punching down, nothing that could pass as real news."
  ]

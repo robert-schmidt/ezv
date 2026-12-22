@@ -252,11 +252,11 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `words` | auto (the type decides), none (only music: no voice, no captions, no words on screen), voice (a voice-over), text (words on screen, no voice) |
 | `image_model` / `image_res` | OpenRouter image model; 1K or 2K |
 | `video_model` / `video_res` | OpenRouter video model for image-to-video and text-to-video; 480p, 720p, 1080p |
-| `talk` / `talk_model` | `lipsync` (an AI clip of the character speaking) or `still` (their portrait, animated); the lip-sync model |
+| `talk` / `talk_model` | `lipsync` (an AI clip of each character speaking), `acted` (a whole exchange filmed as one take of up to 45 s, picture and speech together, in the video model's own voices) or `still` (their portrait, animated); the lip-sync model |
 | `tts_model` / `voice` | text-to-speech model; narrator voice (`ezv options voices`) |
 | `llm` / `effort` / `research` | the model that researches and writes; how hard it thinks first (low, medium, high); web research on or off |
 | `edit` | an editor reads the script before anything is made (the argument, continuity, picture against line) and rewrites only the scenes that fail |
-| `gate` | each still is looked at before it is paid to move; a bad one is drawn again, once |
+| `gate` | each still is looked at before it is paid to move, and a bad one is drawn again, once; each finished clip is looked at too, and what is wrong with it is said |
 | `stretch` | how far an AI clip may be slowed to cover its scene, so fewer seconds are bought: 1.1 (up to 10%), 1.25 in low mode (in-between frames made locally), 1 = never |
 | `captions` | karaoke, plain, punch, typewriter, none |
 | `chapters` / `thumbs` | YouTube chapters; number of thumbnails |
@@ -406,8 +406,8 @@ first and logged to `cost.log`. Test runs while building ezv (OpenRouter prices,
 | two-host podcast short, 2 consistent characters, lip-sync | low + lipsync | 16 s | $0.61 |
 | explainer short with web research, 1 Wan 3.0 clip, 2 CC clips | medium | 29 s | $0.80 |
 
-Where the money goes: AI clips ($0.02-0.10 a second), lip-sync ($0.05-0.10 a second), web research (~$0.20 with a
-frontier model). Stills ($0.01-0.04), voice (~$0.02 a short) and the writer (cents) are small.
+Where the money goes: AI clips ($0.02-0.10 a second), lip-sync ($0.05-0.10 a second), web research (a few cents:
+a small model searches, at most five times; in high the writer model does). Stills ($0.01; about $0.04 in high, from a dearer model), voice (~$0.02 a short) and the writer (cents) are small.
 
 ## Configuration
 

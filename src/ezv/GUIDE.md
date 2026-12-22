@@ -25,7 +25,9 @@ OpenRouter; the edit is rendered locally with Remotion. Each video is a folder: 
    → clips → music → sfx → thumbs → render → cutdowns. Each is cached; re-running only redoes what changed.
 5. **Review before money is spent on motion**: `ezv run <slug> voice images` then look at `out/stills.jpg`; after clips,
    `out/clip_<n>.jpg`; after `ezv run <slug> preview`, `out/sheet_*.jpg`. Edit the plan, re-run. ezv also looks at each still
-   itself before paying to animate it (`settings.gate`) and draws a bad one again, once.
+   itself before paying to animate it (`settings.gate`) and draws a bad one again, once. It looks at each finished clip too and
+   says what is wrong with it (in the log, and as `problems` of that scene in `ezv_check`), but never pays for a second one by
+   itself: raise the scene's `redo`, or change its words, if it matters.
 6. **Deliver**: `out/video.mp4`, `captions.srt`, `description.txt` (with credits and AI disclosure), `metadata.json`,
    `thumb*.jpg` (YouTube), `cut*.mp4` (cut-downs).
 
@@ -89,7 +91,7 @@ a prompt for a generated image, or `{"scene": n, "text": "2-4 words"}`, built fr
 | `image` | a generated still, moved by the `camera` locally | `prompt` (or `file`, or `photo` = search an openly licensed photo) | ~$0.01-0.06 |
 | `video` | the still animated by an AI video model (image-to-video) | `prompt` (or `file`: your own picture is the first frame), `action` (what moves) | $/s of the video model |
 | `t2v` | an AI clip from text alone | `prompt` (+ `action`) | $/s |
-| `talk` | a character on screen speaking their line, lip-synced (mode medium/high) or their portrait animated (low) | `speaker` (a character), `say`, `prompt` (the shot) | lip-sync $/s |
+| `talk` | a character on screen speaking their line, lip-synced (mode medium/high) or their portrait animated (low), or acted (`settings.talk` = `acted`, below) | `speaker` (a character), `say`, `prompt` (the shot) | $/s of speech |
 | `footage` | real, licensed footage | `query` (ezv searches open sources) or `src` / `file` + `credit` | free |
 | `card` / `title` | big text on the theme (a step, a quote, a title) | `text` (+ `bullets`, `kicker`) | free |
 | `stat` | one number counting up | `value`, `label`, `source` | free |
@@ -123,6 +125,21 @@ the clip made from it, made once more from the same words; the earlier one stays
   `[laughs]`, `[sighs]` work. Write numbers as words when the exact reading matters. `pron` maps a spelling to how it is said.
 - Voices: `ezv options voices`. Each character gets a fixed `voice`; the narrator too (or the dice pick one).
 - ~2.5 words a second. A 30 s short ≈ 75 words; a 5 min video ≈ 700.
+
+### Acted dialogue (`settings.talk` = `acted`)
+For sketches, stories and any scene where people talk to each other. The `talk` scenes that follow each other in one `place` are
+filmed as ONE take of up to 45 s, picture and speech together: each scene is a shot of it, the listener is there and reacts, and
+faces, voices and light hold. The voices are the video model's own (a character's `voice` and `delivery` describe them).
+- One line a shot, at most 12 words. Two to six shots in a row. `cast` lists everyone present, not only who speaks.
+- `prompt` says who is in frame, on which side, and what each hand holds; `action` is the acting, as something to see.
+- The place's `blocking` fixes the sides and the props once: "Ana frame-left behind the counter, one cup in her right hand".
+- Changing one line films its whole take again, so read the exchange aloud before you run it.
+
+### Acting and objects (every picture and clip)
+- Show a feeling as a face or a gesture, never by its name: not "she is nervous" but "she bites her lip, eyes on the door".
+- Give every object that matters a number and a place ("one red kettle on the stove, right of the sink"), the same words each time.
+- Say what is there, not what is missing: "an empty street", not "no people"; naming a thing invites it into the picture.
+- Check that it can be filmed: where the camera stands, who faces whom and which hand is free must agree.
 
 ### Characters (consistency)
 Define each recurring person in `characters` with a precise `look` (age, hair, face, clothing, one signature detail) or a `ref`
