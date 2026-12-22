@@ -39,8 +39,15 @@ def call(path, body=None, **_):
     if path == "/images":
         time.sleep(1.5)  # long enough for the window to say it is drawing
         return picture(body["prompt"])
-    if path == "/chat/completions":
+    if path.endswith("/chat/completions"):  # OpenRouter's, or fal's way to it
         return {"choices": [{"message": {"content": json.dumps(answer(body["messages"]))}, "finish_reason": "stop"}], "usage": {"cost": 0.001}}
+    if path.startswith("https://fal.run/"):
+        time.sleep(1.5)
+        return {"images": [{"url": "data:image/png;base64," + picture(body["prompt"])["data"][0]["b64_json"]}]}
+    if "account/billing" in path:
+        return {"credits": {"current_balance": 8.1}}
+    if "pricing/estimate" in path:
+        return {"items": []}
     if path == "/credits":
         return {"data": {"total_credits": 10, "total_usage": 1}}
     if path == "/key":

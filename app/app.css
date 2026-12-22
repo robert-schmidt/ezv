@@ -13,7 +13,7 @@ h1, h2, h3, h4, p, ul, ol, pre { margin: 0; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 
-button, select, input, textarea { font: inherit; color: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; accent-color: var(--amber); }
 button { background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
 button:hover { border-color: #3a4154; }
 button:disabled { opacity: .45; cursor: default; }
@@ -181,12 +181,30 @@ details[open] > summary { margin-bottom: 8px; }
 .sheet-view h2 { font: 600 13px/1.2 var(--ui); color: var(--mute); }
 .sheet-view p { max-width: 64ch; }
 .needs { list-style: none; padding: 0; border: 1px solid var(--line); border-radius: 12px; }
-.needs li { display: grid; grid-template-columns: 150px 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; min-height: 52px; }
+.needs li { display: grid; grid-template-columns: 166px 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; min-height: 52px; }
 .needs li + li { border-top: 1px solid var(--line); }
 .needs span { color: var(--mute); font-size: 13px; overflow-wrap: anywhere; }
 .needs b { font-weight: 600; }
 .needs b::before { content: "✓"; display: inline-block; width: 20px; }
 .needs .miss b::before { content: "!"; color: var(--amber); font-weight: 800; }
+.providers { list-style: none; padding: 0; border: 1px solid var(--line); border-radius: 12px; }
+.providers li { display: grid; grid-template-columns: 166px 1fr auto; gap: 6px 12px; align-items: center; padding: 12px 14px; }
+.providers li + li { border-top: 1px solid var(--line); }
+.providers li > span { color: var(--mute); font-size: 13px; overflow-wrap: anywhere; }
+.providers li > span b:not(.warn) { color: var(--text); font-variant-numeric: tabular-nums; }
+.providers li > div { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 13px; }
+.providers li > div button { font-size: 13px; padding: 4px 10px; }
+.providers li > div .quiet { padding-inline: 0; }
+.providers details[open] { flex-basis: 100%; }
+.providers form { margin-top: 8px; align-items: center; }
+.providers form input { flex: 1; min-width: 200px; }
+.providers .tick b { font-size: 14px; font-weight: 600; color: var(--text); }
+.month { display: flex; align-items: baseline; gap: 8px; color: var(--mute); }
+.month b { font-size: 22px; letter-spacing: -.02em; color: var(--amber); font-variant-numeric: tabular-nums; }
+progress { width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--raise); overflow: hidden; appearance: none; }
+progress::-webkit-progress-bar { background: var(--raise); }
+progress::-webkit-progress-value { background: var(--amber); }
+#limits { display: grid; gap: 10px; }
 #fixlog { max-height: 180px; overflow-y: auto; background: #06070a; border-radius: 8px; padding: 10px 12px; }
 #key input { flex: 1; min-width: 240px; }
 .warn { color: var(--bad); font-weight: 600; }

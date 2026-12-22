@@ -1,6 +1,6 @@
 """Where ezv keeps things, and the user's config.
 
-config: $EZV_HOME or ~/.config/ezv/config.json (0600; holds the OpenRouter key unless it comes from the environment)
+config: $EZV_HOME or ~/.config/ezv/config.json (0600; holds the providers' keys unless they come from the environment)
 cache:  $EZV_CACHE or ~/.cache/ezv (the Remotion install, model catalogues, scout downloads)
 videos: $EZV_WORKDIR, else config "workdir" (relative paths resolve from the current folder), one folder per video
 """
@@ -8,7 +8,12 @@ import json
 import os
 from pathlib import Path
 
+KEYS = {"openrouter": ("OPENROUTER_API_KEY", "openrouter_api_key"), "fal": ("FAL_KEY", "fal_key")}  # provider → where its key is: the environment, else this config
+
 DEFAULTS = {
+    "providers": {"openrouter": True, "fal": False},  # whose models are used (ezv providers); fal goes on with its key: one in the environment may be another project's
+    "use_first": "cheapest",    # of two: cheapest | openrouter | fal
+    "fallback": True,           # when that one cannot (no credit, busy, offline), the other makes it, with the same model
     "mode": "medium",           # low | medium | high
     "format": "short",          # short | tiktok | reel | youtube | landscape | square | portrait
     "type": "auto",             # a template name (ezv options types), or auto: picked from the idea's words and your files
@@ -20,6 +25,7 @@ DEFAULTS = {
     "music_dir": None,          # a folder of your own licensed tracks; otherwise ezv composes one
     "brand": {},                # optional: {"name", "outro", "palette": [bg, text, accent, hi], "display", "body", "watermark"}
     "settings": {},             # your defaults for any setting (ezv options settings), applied on top of mode and format
+    "limits": {},               # $ you will spend at most (ezv limits): {"month": everything, "universe": each, its cast and episodes}
 }
 
 
@@ -50,12 +56,22 @@ def save(cfg: dict) -> Path:
     tmp.touch(mode=0o600)
     tmp.write_text(json.dumps(cfg | {"v": 2}, indent=2))
     tmp.chmod(0o600)
-    tmp.rename(f)
+    tmp.replace(f)
     return f
 
 
-def api_key() -> str | None:
-    return os.environ.get("OPENROUTER_API_KEY") or load().get("openrouter_api_key") or None
+def key(who) -> str | None:
+    env, name = KEYS[who]
+    return os.environ.get(env) or load().get(name) or None
+
+
+def on(who) -> bool:
+    return bool((DEFAULTS["providers"] | (load()["providers"] or {})).get(who))
+
+
+def providers() -> list:
+    """Those that can be used: switched on, and with a key."""
+    return [who for who in KEYS if on(who) and key(who)]
 
 
 def workdir() -> Path:

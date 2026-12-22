@@ -17,14 +17,13 @@ import random
 import re
 import shutil
 import subprocess
-import threading
 import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import api, config, dice, presets
-from .api import h, save
+from . import api, config, dice, fal, presets, spend
+from .api import h, save, still_usd  # noqa: F401 (the writer and the universes have still_usd from here)
 
 ACTOR = "alibaba/happywan"  # talk=acted: films a whole exchange, picture and speech together, 2 to 45 s in one take
 TALK_AUDIO = ("heygen/heygen-avatar-6", "heygen/heygen-avatar-6-turbo")  # lip-sync models that take our own voice track
@@ -395,7 +394,7 @@ def footage(d, plan, spec, x=0.5):
     ff("-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", tmp)
     for p in [lst, *done]:
         p.unlink()
-    tmp.rename(f)
+    tmp.replace(f)
     return f
 
 
@@ -450,22 +449,24 @@ def est_secs(plan, s) -> float:
     return s.get("secs") or len(spoken(s.get("say", "")).split()) / wpm(plan) * 60 * 1.1 + 0.3
 
 
-PRICES = threading.Lock()
-
-
-def still_usd(model, paid=None) -> float:
-    """$ per still: what this model last charged here (remembered in the cache), else a guess by family. paid: remember it."""
-    f = config.cache() / "still_usd.json"
-    with PRICES:
-        seen = json.loads(f.read_text()) if f.exists() else {}
-        if paid:
-            save(f, json.dumps(seen | {model: paid}).encode())
-    return paid or seen.get(model) or (0.05 if "gpt" in model else 0.01 if "muse" in model else 0.03)
-
-
 def stretch(plan, s=None) -> float:
     """How far an AI clip may be slowed to cover its scene (settings.stretch); a clip that keeps its own sound is never slowed."""
     return 1.0 if s and s.get("sound") else max(1.0, float(S(plan).get("stretch") or 1))
+
+
+def buys(plan, s, secs) -> float:
+    """The seconds of AI clip bought for a scene of secs: the model sells whole lengths, and one a little short is slowed to fit."""
+    durs = [x for x in (api.model("video", S(plan)["video_model"]).get("supported_durations") or [5]) if x > 0] or [5]
+    return min([x for x in durs if x >= (secs + GAP) / stretch(plan, s)] or [max(durs)])
+
+
+def act_buys(plan, a) -> int:
+    return min(45, math.ceil(sum(act_secs(plan, s) for s in a)))
+
+
+def t2v_refs(d, plan, s) -> list:
+    """What keeps a recurring face and place in a clip made from words."""
+    return [char_path(d, plan, c) for c in cast_of(s) if c in characters(plan)] + ([place_path(d, plan, s["place"])] if place_of(plan, s) else [])
 
 
 def clip_usd_s(st) -> float:
@@ -485,17 +486,17 @@ def estimate(plan, d=None) -> dict:
     after an edit that is the price of the edit, because everything left alone is in the cache."""
     st, sc, root = S(plan), plan["scenes"], d or Path(".")
     need = (lambda f: True) if d is None else (lambda f: not f.exists())
-    vm = api.model("video", st["video_model"])
+    vm, am = api.model("video", st["video_model"]), api.model("video", ACTOR)
     usd_s = clip_usd_s(st)
     talk_s = talk_usd_s(st)
-    least = min([x for x in (vm.get("supported_durations") or [5]) if x > 0] or [5])
     pic = {f.name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo") and need(f := img_path(root, plan, s))}
     sets = [p for p in places(plan) if any(s.get("place") == p and s.get("show") in DRAWN + ("t2v",) for s in sc) and need(place_path(root, plan, p))]
     faces = [c for c in seen(plan) if not characters(plan)[c].get("ref") and need(char_path(root, plan, c))]  # one with a picture of its own is not drawn
     img_usd = still_usd(st["image_model"])
-    clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v") and need(clip_path(root, plan, s)))
-    talk = talk_s * (sum(math.ceil(sum(act_secs(plan, s) for s in a)) for a in acts(plan) if need(act_path(root, plan, a))) if acting(plan) else
-                     sum(max(2, est_secs(plan, s)) for s in sc if is_lipsync(plan, s) and need(clip_path(root, plan, s))))
+    clips = sum(buys(plan, s, est_secs(plan, s)) * usd_s + api.pictures_usd(vm, 1 if s["show"] == "video" else len(t2v_refs(root, plan, s)))
+                for s in sc if s.get("show") in ("video", "t2v") and need(clip_path(root, plan, s)))
+    talk = (sum(act_buys(plan, a) * talk_s + api.pictures_usd(am, len(act_brief(root, plan, a)[1])) for a in acts(plan) if need(act_path(root, plan, a))) if acting(plan) else
+            talk_s * sum(math.ceil(max(2, est_secs(plan, s))) for s in sc if is_lipsync(plan, s) and need(clip_path(root, plan, s))))
     said = [t for t in takes(plan) if need(root / "audio" / f"{take_id(plan, t)}.mp3")]  # a take is paid for whole: one changed line reads its paragraph again
     cues = {s["sfx"] for s in sc if s.get("sfx") and need(root / "sfx" / f"{h(s['sfx'])}.mp3")} if st.get("sfx") else ()
     out = {"images": (len(pic) + len(faces) + len(sets)) * img_usd, "clips": clips, "lipsync": talk,
@@ -504,6 +505,22 @@ def estimate(plan, d=None) -> dict:
            "thumbs": img_usd * sum(isinstance(t, str) and need(root / "out" / f"thumb{i + 1}.full.jpg") for i, t in enumerate((plan.get("thumbnails") or [])[:st.get("thumbs", 0)]))}
     out["total"] = sum(out.values())
     return {k: round(v, 4) for k, v in out.items()}
+
+
+def models(plan) -> dict:
+    """{kind of cost in an estimate: (kind of model, the model)}"""
+    st = S(plan)
+    return {"images": ("image", st["image_model"]), "thumbs": ("image", st["image_model"]), "clips": ("video", st["video_model"]),
+            "lipsync": ("video", ACTOR if st.get("talk") == "acted" else st["talk_model"]), "voice": ("speech", st["tts_model"]), "sfx": ("speech", SFX_MODEL)}
+
+
+def payers(plan, est) -> dict:
+    """{provider: $} of an estimate, by who is asked first for each part of it."""
+    out = {}
+    for k, of in models(plan).items():
+        if est.get(k):
+            out[api.first(*of)] = round(out.get(api.first(*of), 0) + est[k], 4)
+    return out
 
 
 def scenes(d, plan) -> list:
@@ -521,8 +538,9 @@ def scenes(d, plan) -> list:
     return out
 
 
-def check(d, plan, online=True) -> bool:
-    """Validate the plan; print the mix, length, cost estimate and lint warnings. Errors make it fail."""
+def check(d, plan, online=True, stops=None) -> bool:
+    """Validate the plan; print the mix, length, cost estimate and lint warnings. Errors make it fail. stops: a list that takes what only
+    the person can lift (their limits), when nothing is wrong with the plan itself."""
     errs, warns, st, sc = [], [], S(plan), plan["scenes"]
     cfg, pl, beats = config.load(), places(plan), plan.get("beats") or []
     mine = {m.get("file") for m in plan.get("material") or [] if isinstance(m, dict)}  # the author's own files (`--use`)
@@ -660,20 +678,42 @@ def check(d, plan, online=True) -> bool:
     if spent + left["total"] > st["max_cost"] + 0.005:
         errs.append(f"${left['total']:.2f} to pay" + (f" on top of ${spent:.2f} spent" if spent >= 0.005 else "") + f" > max_cost ${st['max_cost']:.2f}: "
                     "turn some video/t2v/talk scenes into images, shorten, or raise --max-cost")
-    if online:
-        try:
-            credit, cap = api.balance()
-            print(f"  OpenRouter balance ${credit:.2f}" + (f" · key cap ${cap:.2f} left" if cap is not None else ""))
-            if credit < left["total"]:
-                errs.append(f"OpenRouter balance ${credit:.2f} < est. cost: top up at openrouter.ai/settings/credits")
-            if cap is not None and cap < left["total"]:  # ponytail: a warning, the estimate runs high; past the limit OpenRouter stops the run (api.Blocked)
+    with spend.locked():
+        wide = spend.limits(d)  # the universe's and the month's
+    if wide:
+        print("  limits: " + " · ".join(f"{'“' + x['name'] + '”' if x['kind'] == 'universe' else 'this month'} ${x['used'] + x['held']:.2f} of ${x['cap']:.2f}" for x in wide))
+    mine_ = [spend.over(x | {"used": x["used"] + x["held"]}, left["total"], "what is left to make") for x in wide
+             if left["total"] and x["used"] + x["held"] + left["total"] > x["cap"] + 0.005]
+    errs += [f"{mid} is not to be had at fal, and OpenRouter is off: pick another model, or switch OpenRouter on" for k, (kind, mid) in models(plan).items()
+             if left.get(k) and config.providers() and not api.routes(kind, mid)]
+    if online and left["total"]:
+        owed, have = payers(plan, left), {}
+        for who in config.providers() or ["openrouter"]:
+            try:
+                have[who], cap = api.balance() if who == "openrouter" else (fal.balance(), None)
+            except Exception as e:
+                print(f"  ! couldn't read the {api.NAME[who]} balance: {str(e)[:120]}")
+                continue
+            print(f"  {api.NAME[who]} balance " + (f"${have[who]:.2f}" if have[who] is not None else "not readable with this key") + (f" · key cap ${cap:.2f} left" if cap is not None else "")
+                  + (f" · pays about ${owed[who]:.2f} of this" if len(config.providers()) > 1 and owed.get(who) else ""))
+            if cap is not None and cap < owed.get(who, 0):  # ponytail: a warning, the estimate runs high; past the limit OpenRouter stops the run (api.Blocked)
                 warns.append(f"the OpenRouter key's own spending limit has ${max(cap, 0):.2f} left, less than this needs: it stops midway unless "
                              "you raise it at openrouter.ai/settings/keys (what is made by then is kept)")
-            if left.get("lipsync") and not acting(plan) and credit < 15:  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
-                warns.append(f"lip-sync: OpenRouter reserves a worst-case amount per avatar job and may refuse it at ${credit:.2f} credit "
-                             "(those lines then play as animated portraits); ~$15+ credit avoids it")
-        except Exception as e:
-            print(f"  ! couldn't read the OpenRouter balance: {str(e)[:120]}")
+        for who, usd in owed.items():
+            if (lacks := usd - have[who] if have.get(who) is not None else 0) > 0:
+                other = next((x for x in have if x != who and config.load()["fallback"]), None)  # ponytail: counted at this one's prices, the other's may differ
+                if other and (have[other] is None or have[other] - owed.get(other, 0) >= lacks):
+                    warns.append(f"{api.NAME[who]} has ${have[who]:.2f} left and would be asked for about ${usd:.2f}: {api.NAME[other]} makes the rest")
+                else:
+                    mine_.append(f"credit: {api.NAME[who]} has ${have[who]:.2f} left and this takes about ${usd:.2f} there. Add credit"
+                                 + (f" (or on {api.NAME[other]}, which makes what {api.NAME[who]} cannot)" if other else ""))
+        credit = have.get("openrouter")
+        if left.get("lipsync") and not acting(plan) and credit is not None and credit < 15 and api.first("video", st["talk_model"]) == "openrouter":  # ponytail: observed threshold (refused at $11.7), OpenRouter doesn't publish it
+            warns.append(f"lip-sync: OpenRouter reserves a worst-case amount per avatar job and may refuse it at ${credit:.2f} credit "
+                         "(those lines then play as animated portraits); ~$15+ credit avoids it")
+    if stops is not None and not errs:
+        stops += mine_
+    errs += mine_
     for w in warns:
         print("  !", w)
     for e in errs:
@@ -765,9 +805,17 @@ def heard(says, words) -> float:
 
 
 def transcribe(d, f, what):
-    r = api.call("/audio/transcriptions", {"model": SCRIBE, "response_format": "verbose_json", "timestamp_granularities[]": "word"}, files={"file": f})
-    api.log_cost(d, f"scribe {what}", (r.get("usage") or {}).get("cost", probe(f) / 3600 * 0.4))
-    return r.get("words", [])
+    def make(who):
+        est = math.ceil(probe(f) / 60) * 0.008 if who == "fal" else probe(f) / 3600 * 0.4  # fal counts a started minute whole
+        with api.paying(d, None, est, f"scribe {what}"):  # a fraction of a cent for something already paid for: the video's own budget does not stop it
+            if who == "fal":
+                words, usd = fal.transcribe(f)
+            else:
+                r = api.call("/audio/transcriptions", {"model": SCRIBE, "response_format": "verbose_json", "timestamp_granularities[]": "word"}, files={"file": f})
+                words, usd = r.get("words", []), (r.get("usage") or {}).get("cost")
+            api.log_cost(d, f"scribe {what}", est if usd is None else usd, who)
+        return words
+    return api.through("words", SCRIBE, make)
 
 
 def tts(d, plan, take):
@@ -780,16 +828,13 @@ def tts(d, plan, take):
         text = re.sub(r"\*([^*]+)\*", (lambda m: m[1].upper()) if "eleven-v" in model else (lambda m: m[1]), text)  # *stress*: v3 leans on capitals
         if not re.search(r"eleven-v[34]|fish-audio", model):  # only these perform [audio tags]; the rest would read them out
             text = re.sub(r"\s*\[[^\]]*\]\s*", " ", text).strip()
-        est = len(text) * api.tts_usd_char(model)
-        api.guard(d, S(plan)["max_cost"], est, f"voice take {tid}")
-        body = {"model": model, "input": text, "response_format": "mp3", "voice": name}
+        body = {"model": model, "input": text, "voice": name}
         if delivery and "eleven" not in model:
             body["instructions"] = f"Deliver it {delivery}."
-        save(mp3, api.call("/audio/speech", body, raw=True))
-        api.log_cost(d, f"tts {tid}", est)
+        api.speech(d, body, mp3, lambda who: len(text) * api.tts_usd_char(model, who), S(plan)["max_cost"], f"tts {tid}")
         tmp = mp3.with_name("tmp_" + mp3.name)  # engines differ by ~7 dB: every take leaves at one loudness
         ff("-i", mp3, "-af", "loudnorm=I=-20:TP=-2", "-ar", "44100", "-b:a", "192k", tmp)
-        tmp.rename(mp3)
+        tmp.replace(mp3)
     if not js.exists():
         save(js, json.dumps(transcribe(d, mp3, tid)).encode())
     return mp3, unpron(plan, json.loads(js.read_text()))
@@ -928,26 +973,17 @@ def gen(d, plan, prompt, f, model=None, aspect=None, refs=(), vf=None):
         body = {"model": model, "prompt": prompt} | image_size(model, aspect, st)
         if refs:
             body["input_references"] = [ref_image(r) for r in refs]
-        api.guard(d, st["max_cost"], still_usd(model), f"image {f.name}")
         try:
-            try:
-                r = api.call("/images", body, tries=3)
-            except RuntimeError as e:  # "resolution: not supported. Accepted: 2K, 4K": ask again at what it takes
-                ok = re.search(r"resolution[^.]*not supported\. Accepted: ([\w ,]+)", str(e))
-                if not ok:
-                    raise
-                r = api.call("/images", body | {"resolution": ok[1].split(",")[0].strip()}, tries=3)
+            api.picture(d, body, raw, st["max_cost"], f"image {f.name}")
         except RuntimeError as e:
-            if model != IMAGE_FALLBACK and not config.denied(IMAGE_FALLBACK):
-                print(f"  {model} failed ({str(e)[:80]}), falling back to {IMAGE_FALLBACK}")
-                return gen(d, plan, prompt, f, IMAGE_FALLBACK, aspect, refs, vf)
-            raise
-        api.log_cost(d, f"image {f.name}", still_usd(model, (r.get("usage") or {}).get("cost")))
-        save(raw, base64.b64decode(r["data"][0]["b64_json"]))
+            if model == IMAGE_FALLBACK or config.denied(IMAGE_FALLBACK) or isinstance(e, api.BudgetError):
+                raise
+            print(f"  {model} failed ({str(e)[:80]}), falling back to {IMAGE_FALLBACK}")
+            return gen(d, plan, prompt, f, IMAGE_FALLBACK, aspect, refs, vf)
     W, H = out_size(plan)
     tmp = f.with_name("tmp_" + f.name)
     ff("-i", raw, "-vf", vf or f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}", *(["-q:v", "2"] if f.suffix == ".jpg" else []), tmp)
-    tmp.rename(f)
+    tmp.replace(f)
     raw.unlink()
 
 
@@ -1009,7 +1045,7 @@ def flaws(d, st, ask, jpg, what) -> list | None:
     """What the writer model finds wrong in a picture. None: not looked at (a model that takes no pictures, no budget left)."""
     try:
         text = api.chat(d, st["llm"], [{"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {
-            "url": "data:image/jpeg;base64," + base64.b64encode(jpg).decode()}}]}], st["max_cost"], est=0.01, what=what, max_tokens=4000, effort="low")
+            "url": "data:image/jpeg;base64," + base64.b64encode(jpg).decode()}}]}], st["max_cost"], est=0.01, what=what, max_tokens=12000, effort="low")  # room to think: at 4000 the cheap writer ran out on 5 clips of 12
         return [str(x) for x in json.loads(text[text.find("{"):text.rfind("}") + 1]).get("problems") or []]
     except (RuntimeError, ValueError, AttributeError) as e:
         print(f"  ! {what}: not looked at ({str(e)[:90]})")
@@ -1034,13 +1070,13 @@ def gate(d, plan, todo):
             return
         if problems:
             print(f"  scene {next(i for i, x in enumerate(plan['scenes']) if x is s)}: still drawn again ({'; '.join(problems)[:140]})")
-            old = img.rename(img.with_suffix(".old"))
+            old = img.replace(img.with_suffix(".old"))
             try:
                 draw(d, plan, s, "; ".join(problems))
                 old.unlink()
                 redrawn.append(s)
             except RuntimeError as e:  # no second draw: the first one stands
-                old.rename(img)
+                old.replace(img)
                 print(f"  ! not drawn again: {str(e)[:90]}")
         save(qa, json.dumps(problems).encode())
     pmap(one, list({img_path(d, plan, s): s for s in todo if s["show"] in ("video", "talk") or ref_of(plan, s)}.values()))
@@ -1084,10 +1120,10 @@ def lipsync(d, plan, s, f):
     st = S(plan)
     m, img = st["talk_model"], img_path(d, plan, s)
     aspect = "9:16" if st["aspect"] in ("9:16", "4:5") else "1:1" if st["aspect"] == "1:1" else "16:9"
-    usd_s = api.video_usd_s(api.model("video", m), "1080p") or 0.1
+    price = lambda secs: lambda who: api.clip_usd(m, "1080p", secs, who, guess=0.1)
     if m in TALK_AUDIO:
         wav = audio_path(d, plan, s)
-        est = max(2, probe(wav)) * usd_s
+        est = price(math.ceil(max(2, probe(wav))))  # a started second is paid whole (seen on fal)
         ref = {"type": "image_url", "image_url": {"url": api.data_url(img, "image/jpeg")}}
         ok = config.cache() / "talk_audio_format.txt"  # which audio reference shape the endpoint took last time
         shapes = {"audio_url": {"type": "audio_url", "audio_url": {"url": api.data_url(wav, "audio/wav")}},
@@ -1105,7 +1141,7 @@ def lipsync(d, plan, s, f):
                 if "HTTP 400" not in str(e):
                     raise
         raise last
-    est = est_secs(plan, s) * usd_s
+    est = price(est_secs(plan, s))
     c = characters(plan).get(s.get("speaker"), {})
     voices = {"male": "6be73833ef9a4eb0aeee399b8fe9d62b"}
     api.video_job(d, {"model": m, "aspect_ratio": aspect, "resolution": "720p", "prompt": spoken(s["say"]),
@@ -1119,12 +1155,12 @@ def act(d, plan, shots_):
     on the take's own picture cut when there is one near."""
     st, f, (text, refs) = S(plan), act_path(d, plan, shots_), act_brief(d, plan, shots_)
     if not f.exists():
-        m, secs = api.model("video", ACTOR), min(45, math.ceil(sum(act_secs(plan, s) for s in shots_)))
+        m, secs = api.model("video", ACTOR), act_buys(plan, shots_)
         fits = m.get("supported_aspect_ratios") or [st["aspect"]]
         api.video_job(d, {"model": ACTOR, "resolution": api.video_res(m, st["video_res"]), "duration": secs, "prompt": text, "generate_audio": True,
                           "aspect_ratio": st["aspect"] if st["aspect"] in fits else near_aspect(st["aspect"]),
                           "seed": int(h(d.name)[:7], 16),  # one seed a video: voices and looks closer from take to take
-                          "input_references": [ref_image(r) for r in refs]}, f, secs * talk_usd_s(st), st["max_cost"])
+                          "input_references": [ref_image(r) for r in refs]}, f, lambda who: api.clip_usd(ACTOR, st["video_res"], secs, who, len(refs), 0.1), st["max_cost"])
     js, says, at = f.with_suffix(".json"), [s["say"] for s in shots_], [0.0]
     if not js.exists():
         save(js, json.dumps(transcribe(d, f, f.stem)).encode())
@@ -1143,7 +1179,7 @@ def act(d, plan, shots_):
         out = clip_path(d, plan, s)
         save(out.with_suffix(".json"), json.dumps([w | {"start": round(w["start"] - a, 3), "end": round(w["end"] - a, 3)} for w in words if a <= w["start"] < b]).encode())
         ff("-ss", f"{a:.3f}", "-i", even, "-t", f"{b - a:.3f}", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", tmp := out.with_name("tmp_" + out.name))
-        tmp.rename(out)
+        tmp.replace(out)
     even.unlink()
 
 
@@ -1158,7 +1194,7 @@ def clips(d, plan):
         gate(d, plan, [s for s in todo if id(s) not in film and not clip_path(d, plan, s).exists()])
     todo = list({clip_path(d, plan, s): s for s in sorted(todo, key=lambda s: scene_secs(d, plan, s))}.values())
     caps = api.model("video", st["video_model"])
-    res, usd_s = api.video_res(caps, st["video_res"]), clip_usd_s(st)
+    res = api.video_res(caps, st["video_res"])
     aspect = st["aspect"] if st["aspect"] in (caps.get("supported_aspect_ratios") or [st["aspect"]]) else near_aspect(st["aspect"])
     if aspect not in (caps.get("supported_aspect_ratios") or [aspect]):
         aspect = "9:16" if st["aspect"] in ("9:16", "4:5", "3:4") else "16:9"
@@ -1178,9 +1214,7 @@ def clips(d, plan):
                 print(f"  ! lip-sync refused by OpenRouter (it reserves its maximum cost up front; add credit to use it): "
                       f"'{s['say'][:30]}…' plays as the animated portrait")
                 return
-        need = scene_secs(d, plan, s) + GAP
-        durs = [x for x in (caps.get("supported_durations") or [5]) if x > 0]
-        dur = min([x for x in durs if x >= need / stretch(plan, s)] or [max(durs)])  # clips bill whole seconds: one a little short is slowed to fit
+        dur = buys(plan, s, scene_secs(d, plan, s))
         cam, t2v, p = CAMERAS.get(s.get("camera", ""), s.get("camera", "")), s["show"] == "t2v", place_of(plan, s)
         # a still already holds the framing and the place: its clip is told only what moves (the video models' own guides)
         prompt = ". ".join(x for x in (t2v and s["prompt"], s.get("action", ""), t2v and SHOTS.get(s.get("shot"), s.get("shot")), cam and f"Camera: {cam}",
@@ -1193,15 +1227,17 @@ def clips(d, plan):
             img = subprocess.run(["ffmpeg", "-v", "error", "-i", str(img_path(d, plan, s)), "-vf", f"scale={min(W, 1920)}:-2", "-q:v", "3", "-f", "mjpeg", "-"],
                                  capture_output=True, check=True).stdout
             body["frame_images"] = [{"type": "image_url", "frame_type": "first_frame", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(img).decode()}}]
-        elif refs := [char_path(d, plan, c) for c in cast_of(s) if c in characters(plan)] + ([place_path(d, plan, s["place"])] if p else []):
-            body["input_references"] = [ref_image(r) for r in refs]  # text-to-video: the references keep a recurring face and place
+        elif refs := t2v_refs(d, plan, s):
+            body["input_references"] = [ref_image(r) for r in refs]
+        price = lambda b: lambda who: api.clip_usd(b["model"], res, dur, who, len(b.get("frame_images") or b.get("input_references") or []))
         try:
-            api.video_job(d, body, f, dur * usd_s, st["max_cost"])
+            api.video_job(d, body, f, price(body), st["max_cost"])
         except RuntimeError as e:  # a model that takes no reference images: the words alone
             if "HTTP 400" not in str(e) or "input_references" not in body:
                 raise
-            api.video_job(d, {k: v for k, v in body.items() if k != "input_references"}, f, dur * usd_s, st["max_cost"])
-    pmap(one, todo, workers=2)  # OpenRouter reserves credit per in-flight video job
+            body = {k: v for k, v in body.items() if k != "input_references"}
+            api.video_job(d, body, f, price(body), st["max_cost"])
+    pmap(one, todo, workers=2)  # OpenRouter reserves credit per in-flight video job, and a new fal account runs two at a time
     (d / "out").mkdir(exist_ok=True)
     grid = "scale=300:-2,tile=4x1" if frame(plan)[0] <= frame(plan)[1] else "scale=480:-2,tile=2x2"
 
@@ -1246,9 +1282,7 @@ def sfx(d, plan):
     todo = [s["sfx"] for s in plan["scenes"] if s.get("sfx") and not (d / "sfx" / f"{h(s['sfx'])}.mp3").exists()]
 
     def one(p):
-        api.guard(d, S(plan)["max_cost"], 0.02, "sfx")
-        save(d / "sfx" / f"{h(p)}.mp3", api.call("/audio/speech", {"model": SFX_MODEL, "response_format": "mp3", "input": p + " No voices, no music."}, raw=True))
-        api.log_cost(d, f"sfx {h(p)}", 0.02)
+        api.speech(d, {"model": SFX_MODEL, "input": p + " No voices, no music."}, d / "sfx" / f"{h(p)}.mp3", 0.02, S(plan)["max_cost"], f"sfx {h(p)}")
     pmap(one, list(dict.fromkeys(todo)))
     print(f"sfx ✓ {len(todo)} new")
 
@@ -1697,7 +1731,10 @@ def run(d, plan, stages=None):
     if "sources" in stages:
         sources.resolve(d, plan)
         stages.remove("sources")
-    if any(s in stages for s in ("voice", "images", "clips", "render")) and not check(d, plan):
+    stops = []
+    if any(s in stages for s in ("voice", "images", "clips", "render")) and not check(d, plan, stops=stops):
+        if stops:
+            raise api.Blocked(stops[0])
         status(d, stage="check", error="plan check failed")
         raise SystemExit("fix plan.json first (see the ✗ lines)")
     for name in stages:

@@ -1,10 +1,11 @@
-"""First-run setup and the health check: config + key, the tools ezv calls (ffmpeg, Node, yt-dlp), the Remotion renderer."""
+"""First-run setup and the health check: config + keys, the tools ezv calls (ffmpeg, Node, yt-dlp), the Remotion renderer."""
 import base64
 import filecmp
 import getpass
 import hashlib
 import http.server
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ import urllib.parse
 import webbrowser
 from pathlib import Path
 
-from . import api, config
+from . import api, config, fal
 
 SRC = Path(__file__).parent / "remotion"
 
@@ -39,16 +40,30 @@ def ensure_remotion(install=True) -> Path:
     return dst
 
 
-def init(key=None, mode=None, fmt=None, typ=None, workdir=None, deny=None, interactive=None):
+def keep_key(cfg, who, key):
+    """A new key is there to be used: it also switches its provider on."""
+    cfg |= {config.KEYS[who][1]: key, "providers": config.DEFAULTS["providers"] | (cfg["providers"] or {}) | {who: True}}
+
+
+def init(key=None, mode=None, fmt=None, typ=None, workdir=None, deny=None, interactive=None, fal_key=None):
     cfg = config.load()
     interactive = sys.stdin.isatty() if interactive is None else interactive
     if key == "-":  # from stdin: a command line is readable by every process of the user
         key = sys.stdin.readline().strip() or None
-    if not key and interactive and not config.api_key():
-        print("ezv uses OpenRouter for every model (one key, pay as you go): https://openrouter.ai/keys (or run `ezv login` to sign in in the browser instead)")
+    if fal_key == "-":
+        fal_key = (getpass.getpass("fal API key (https://fal.ai/dashboard/keys; input hidden): ") if interactive else sys.stdin.readline()).strip() or None
+    if not key and not fal_key and interactive and not config.providers():
+        print("ezv uses OpenRouter for every model (one key, pay as you go): https://openrouter.ai/keys (or run `ezv login` to sign in in the browser instead; "
+              "fal works too, beside it or alone: `ezv init --fal-key -`)")
         key = getpass.getpass("OpenRouter API key (input hidden; Enter to use $OPENROUTER_API_KEY later): ").strip() or None
     if key:
-        cfg["openrouter_api_key"] = key
+        keep_key(cfg, "openrouter", key)
+    if fal_key:
+        if not re.fullmatch(r"[\w.-]+:[\w.-]+", fal_key):
+            raise SystemExit("that is not a fal key: it has two parts with a ':' between them (https://fal.ai/dashboard/keys)")
+        keep_key(cfg, "fal", fal_key)
+        for f in config.cache().glob("fal_*.json"):  # prices are the account's own
+            f.unlink()
     for k, v in (("mode", mode), ("format", fmt), ("type", typ), ("workdir", workdir)):
         if v:
             cfg[k] = v
@@ -103,7 +118,7 @@ def login(browser=True, wait=600) -> Path:
     if "code" not in got:
         raise SystemExit(f"no answer from the browser in {wait // 60} minutes: nothing was changed")
     cfg = config.load()
-    cfg["openrouter_api_key"] = api.exchange(got["code"], verifier)
+    keep_key(cfg, "openrouter", api.exchange(got["code"], verifier))
     f = config.save(cfg)
     print(f"signed in ✓ the key OpenRouter made for ezv is stored in {f}")
     if os.environ.get("OPENROUTER_API_KEY"):
@@ -111,18 +126,46 @@ def login(browser=True, wait=600) -> Path:
     return f
 
 
-def doctor(install=False) -> dict:
-    """What works and what is missing. Never prints the key, only whether it is set."""
-    rep = {"config": str(config.path()), "videos": str(config.workdir()), "key": "set" if config.api_key() else "missing (ezv login)"}
+def providers(first=None, fallback=None, **on) -> dict:
+    """Who makes things, and what is left there (`ezv providers`, the app's Settings): {who: {on, key, left $, cap $, error, why}, "use_first", "fallback"}.
+    left is None when the key may not read it. Given a value, that is changed first."""
+    cfg = config.load()
+    if new := {k: v == "on" for k, v in on.items() if v is not None}:
+        cfg["providers"] = config.DEFAULTS["providers"] | (cfg["providers"] or {}) | new
+    cfg |= ({"use_first": first} if first else {}) | ({"fallback": fallback == "on"} if fallback else {})
+    if new or first or fallback:
+        config.save(cfg)
+    out = {"use_first": cfg["use_first"], "fallback": cfg["fallback"]}
+    for who in config.KEYS:
+        out[who] = a = {"on": config.on(who), "key": bool(config.key(who)), "left": None, "cap": None, "error": None, "why": None}
+        if a["on"] and a["key"]:
+            try:
+                a["left"], a["cap"] = api.balance() if who == "openrouter" else (fal.balance(), None)
+            except Exception as e:
+                b = api.blocked(str(e)) or {}
+                a["error"], a["why"] = (f"{b['title']}: " if b else "") + str(e)[:120], b.get("why")
+    return out
+
+
+def says(who, a) -> str:
+    """A provider's line, for people."""
+    if not a["on"]:
+        return "off" + (f" (there is a key: `ezv providers --{who} on`)" if a["key"] else "")
+    if not a["key"]:
+        return "no key (" + ("ezv login" if who == "openrouter" else "ezv init --fal-key -") + ")"
+    if a["error"]:
+        return f"error: {a['error']}"
+    return "ok, " + (f"${a['left']:.2f} credit" if a["left"] is not None else "its credit is not shown: fal's ordinary keys may not read it (one with the billing:usage:read permission may)") \
+        + (f", key cap ${a['cap']:.2f} left" if a["cap"] is not None else "")
+
+
+def doctor(install=False, now=None) -> dict:
+    """What works and what is missing. Never prints a key, only whether one is set."""
+    rep = {"config": str(config.path()), "videos": str(config.workdir()), "key": "set" if config.providers() else "missing (ezv login)"}
     for tool, need in (("ffmpeg", "required"), ("ffprobe", "required"), ("node", "required to render"), ("npx", "required to render"),
                        ("yt-dlp", "optional: YouTube footage and scout")):
         rep[tool] = "ok" if shutil.which(tool) else f"missing ({need})"
     d = ensure_remotion(install=install)
     rep["renderer"] = "ok" if (d / "node_modules" / "remotion").exists() else "not installed (ezv setup)"
-    if config.api_key():
-        try:
-            left, cap = api.balance()
-            rep["openrouter"] = f"ok, ${left:.2f} credit" + (f", key cap ${cap:.2f} left" if cap is not None else "")
-        except Exception as e:
-            rep["openrouter"] = f"error: {str(e)[:120]}"
-    return rep
+    now = now or providers()
+    return rep | {who: says(who, now[who]) for who in config.KEYS if now[who]["key"]}

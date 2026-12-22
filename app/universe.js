@@ -53,9 +53,10 @@ function universeForm(u) {
       ${pick('talk', TALK, 'How they talk', set.talk || '')}
       ${u ? pick('voice', Object.fromEntries(Object.entries(o.voices).map(([k, t]) => [k, `${cap(k)}: ${t}`])), 'Narrator', d.voice) : ''}
       <label>Length, seconds<input name="length" type="number" min="8" max="1200" value="${esc(set.length || '')}" placeholder="by shape"></label>
+      ${cli(0, 10) ? `<label>Spend in all, $<input name="limit" type="number" min="0" step="any" value="${esc(d.own_limit || '')}" placeholder="${S.spend?.limits.universe ? `${money(S.spend.limits.universe)}, as set` : 'no limit'}"></label>` : ''}
       <label>Spend per episode, $<input name="max_cost" type="number" min="0.05" step="0.05" value="${esc(set.max_cost || '')}" placeholder="by quality"></label>
       ${u ? `<label>Spend on the cast, $<input name="budget" type="number" min="0.05" step="0.05" required value="${esc(d.budget)}"></label>` : ''}</div>
-    <p class="hint">How they talk: lip-synced keeps each voice the same in every episode. Acted films a whole exchange in one take, with the best acting, but voices can differ from one episode to the next. Moving picture is the cheapest: their portrait moves while the voice speaks.</p>
+    <p class="hint">How they talk: lip-synced keeps each voice the same in every episode. Acted films a whole exchange in one take, with the best acting, but voices can differ from one episode to the next. Moving picture is the cheapest: their portrait moves while the voice speaks.${cli(0, 10) ? ' Spend in all counts the cast and every episode together.' : ''}</p>
     <p class="row"><button class="primary">${u ? 'Save' : 'Create it'}</button>${u ? '<button type="button" class="quiet" data-act="closeUniverse">Close without saving</button>' : ''}</p>
     <p class="hint">${u ? 'Free. It counts from the next episode on; what is already written stays as it is.' : 'Free. You add the characters next, and can change all of this later.'}</p>
   </form>`;
@@ -69,7 +70,10 @@ function renderNewUniverse() {
 }
 async function saveUniverse(f) {
   const v = Object.fromEntries(['name', 'rules', 'look', 'story', 'type', 'format', 'mode', 'voice', 'budget', 'talk', 'length', 'max_cost'].filter((k) => f[k]).map((k) => [k, f[k].value.trim()]));
+  // the limit on all of it is the person's own to set: a command, which no AI program connected to ezv has
+  const limit = async (slug) => { const r = await ezv.universeLimit(slug, f.limit.value || '0'); if (!r.ok) toast(r.error); return r.ok; };
   if (S.u) {
+    if (f.limit && +f.limit.value !== +(S.u.own_limit || 0) && !(await limit(S.u.slug))) return;
     S.u = await tool('ezv_universe', { slug: S.u.slug, change: v });
     toast('Saved, for the episodes to come.');
     refreshList();
@@ -77,6 +81,7 @@ async function saveUniverse(f) {
   }
   const { talk, length, max_cost, ...rest } = v, settings = { ...(talk && { talk }), ...(length && { length: +length }), ...(max_cost && { max_cost: +max_cost }) };
   const u = await tool('ezv_universe', { ...rest, settings });
+  if (+f.limit?.value) await limit(u.slug);
   await refreshList();
   show('universe', u.slug);
 }
@@ -93,13 +98,14 @@ async function openUniverse() {
   if (u.running) S.timer = setTimeout(watch, 1500);
 }
 const quality = (u) => [cap(u.type), cap(u.format), `${u.mode} quality`, u.story === 'continues' ? 'one continuing story' : 'episodes stand alone'];
+const costs = (u) => [u.spent_usd >= 0.005 ? `${money(u.spent_usd)} spent on the cast` : '', u.limit ? `${money(u.total_usd)} of ${money(u.limit)} in all` : u.total_usd >= u.spent_usd + 0.005 ? `${money(u.total_usd)} in all` : ''].filter(Boolean).join(', ');
 function renderUniverse() {
   const u = S.u, long = u.rules.length > 420 || u.rules.split('\n').length > 6;
   draft(u.slug);
   main.innerHTML = `<div class="thread universe">
     <header class="head">
       <h1>${esc(u.name)}</h1>
-      <p class="tags">${quality(u).map((t) => `<span>${esc(t)}</span>`).join('')}<span class="spent" title="Portraits and ideas, paid from your OpenRouter credit">${u.spent_usd >= 0.005 ? `${money(u.spent_usd)} spent on the cast` : ''}</span></p>
+      <p class="tags">${quality(u).map((t) => `<span>${esc(t)}</span>`).join('')}<span class="spent" title="Paid from your ${esc(purse())} credit. The cast: portraits and ideas">${costs(u)}</span></p>
       ${u.rules ? `<p class="rules${long ? ' clamp' : ''}" id="said">${esc(u.rules)}</p>${long ? '<p class="row"><button class="quiet" data-act="said">Show all of it</button></p>' : ''}` : ''}
       <p class="from">The look: ${esc(u.look)}. <button class="quiet" data-act="editUniverse">Change the rules, the look or the defaults</button></p>
     </header>
@@ -160,7 +166,7 @@ async function watch() {
   const made = Object.keys(u.characters).find((k) => !was.characters[k]);
   fillCast();
   fillPitches();
-  document.querySelector('.universe .spent').textContent = u.spent_usd >= 0.005 ? `${money(u.spent_usd)} spent on the cast` : '';
+  document.querySelector('.universe .spent').textContent = costs(u);
   if ($('#char').open) { if (made) S.ch = { id: made }; casting(); } else if (made) toast(`${u.characters[made].name} is in the cast.`);
 }
 async function began(call) {  // a paid job of the universe: started, then watched
@@ -185,7 +191,7 @@ function casting() {
             <label class="opt"><input type="radio" name="how" value="photo" ${off}${ch.how === 'photo' ? ' checked' : ''}> <span>Use the photo itself as their portrait</span></label>
             <label class="tick"><input type="checkbox" name="agreed" required ${off}${ch.agreed ? ' checked' : ''}> <span>This is me, someone who agreed to be in my videos, or not a real person</span></label>
             <button type="button" class="quiet" data-act="dropPhoto" ${off}>Remove the photo</button></div></div>
-          <p class="hint">They speak in one of ezv’s own voices, never in a copy of theirs. The photo is sent to the models that draw them, through OpenRouter, and nowhere else.</p>`
+          <p class="hint">They speak in one of ezv’s own voices, never in a copy of theirs. The photo is sent to the models that draw them, through ${purse() === 'own' ? 'OpenRouter' : purse()}, and nowhere else.</p>`
           : `<button type="button" class="drop" data-act="pickPhoto" ${off}>Or start from a portrait photo: drop it here, or click to choose one</button>`}
         ${failed}
         <p class="row"><button class="primary" ${off}>${ch.photo && ch.how === 'photo' ? 'Add them' : 'Draw them'}</button><button type="button" class="quiet" data-act="closeChar">${drawing ? 'Close, it carries on' : 'Cancel'}</button>
@@ -219,7 +225,7 @@ function casting() {
 }
 function openChar(id) { S.ch = { id: id || null }; casting(); }
 async function drawChar(args, verb, more) {
-  if (!(await pay(args.as_is ? 0.003 : S.u.usd.draw, verb, more))) return;
+  if (!(await pay(args.as_is ? 0.003 : S.u.usd.draw, verb, more, S.u.by?.[args.as_is ? 'pitch' : 'draw']))) return;
   S.ch.asked = true;
   await began(tool('ezv_character', { universe: S.u.slug, wait_seconds: 0, ...args }));
   casting();
@@ -247,7 +253,7 @@ Object.assign(ACTS, {
   closeUniverse: () => { $('#edituniverse').hidden = true; $('#edituniverse').innerHTML = ''; },
   trashUniverse: async () => { if (await ezv.trash(S.u.slug, S.u.name, S.u.episodes.length)) { delete S.drafts[S.u.slug]; await refreshList(); show('new'); } },
   pitch: async () => {
-    if (!(await pay(S.u.usd.pitch, 'Pitch three ideas', 'You pick one, change it as you like, and see the price of its script before it is written.'))) return;
+    if (!(await pay(S.u.usd.pitch, 'Pitch three ideas', 'You pick one, change it as you like, and see the price of its script before it is written.', S.u.by?.pitch))) return;
     const cast = S.draft.cast || [];
     await began(tool('ezv_pitch', { universe: S.u.slug, wait_seconds: 0, ...(cast.length ? { cast } : {}) }));
     fillPitches();

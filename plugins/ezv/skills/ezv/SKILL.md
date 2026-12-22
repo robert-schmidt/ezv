@@ -10,7 +10,8 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
 `ezv` command does the same (`ezv --help`).
 
 1. **Setup.** `ezv_doctor`. A missing key is fixed by the user in a terminal: `ezv login` (signs in with OpenRouter in the
-   browser) or `ezv init` (never ask for the key in chat).
+   browser) or `ezv init`, `ezv init --fal-key -` for fal (never ask for a key in chat). Which of the two is used, and the limits for the
+   month and for universes (`ezv_limits`), are the user's to change, never yours.
    A missing renderer: `ezv setup`.
 2. **Shape.** Pick the type, format and mode from the request (`ezv_options`); type `auto` lets ezv pick it from the idea and the files. Ask only when it changes the result: the
    budget for medium/high, or who the characters are. Modes: low (cents, drafts), medium (default, ~$1-4 a short), high (up to $15).
@@ -40,8 +41,8 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
 7. **Post it.** `ezv_post(slug)` gives the title, caption and tags for YouTube, TikTok and Instagram and each upload page. The
    user uploads it themselves; ezv uploads nothing.
 
-If a job stops with `blocked` in `ezv_status` (the OpenRouter key's own spending limit, no credit, a refused key, a busy model,
-no connection), tell the user its `fix` and `url`; when they say it is fixed, `ezv_resume(slug)` carries on. Nothing made is
+If a job stops with `blocked` in `ezv_status` (a key's own spending limit, no credit, a refused key, a busy model,
+no connection, the user's own limit for the month or a universe), tell the user its `fix` and `url`; when they say it is fixed, `ezv_resume(slug)` carries on. Nothing made is
 lost or paid twice.
 
 Rules: every video has a hard budget (settings.max_cost) and nothing spends past it. Footage must be openly licensed (CC BY,

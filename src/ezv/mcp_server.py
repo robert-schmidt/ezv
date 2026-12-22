@@ -16,16 +16,17 @@ import time
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import __version__, config, dice, engine, presets, universe
+from . import __version__, config, dice, engine, presets, spend, universe
 
 INSTRUCTIONS = ("ezv makes videos from an idea: script (dialogue, on-screen text, camera directions), voices, consistent characters, AI clips, "
                 "openly licensed footage, music, captions, render. Start with ezv_options and ezv_guide. Either ezv_make(idea=…) for the whole "
                 "thing, or ezv_new + write the plan yourself (ezv_plan) + ezv_check + ezv_run. To change a video that exists, ezv_revise (or "
-                "edit its plan with ezv_plan), then ezv_check: only what changed is paid for again. Paid calls go to OpenRouter and every video "
-                "has a hard budget (settings.max_cost); tell the user the estimate from ezv_check before ezv_run in medium/high mode. Review "
+                "edit its plan with ezv_plan), then ezv_check: only what changed is paid for again. Paid calls go to the person's OpenRouter or fal account (ezv_doctor says which are on and what is left; ezv_check's paid_by says who pays) and every video "
+                "has a hard budget (settings.max_cost); the user may also have limits for the month and for a universe (ezv_limits), which only they change. "
+                "Tell the user the estimate from ezv_check before ezv_run in medium/high mode. Review "
                 "out/stills.jpg and out/clip_*.jpg (paths in ezv_status) before the final render when quality matters. Never ask for or "
-                "accept an API key: if it is missing, the user runs `ezv login` (or `ezv init`) in a terminal. A job stopped by something to fix on "
-                "OpenRouter's side has `blocked` in ezv_status: tell the user its fix and url, and when they say it is fixed, ezv_resume carries on "
+                "accept an API key: if it is missing, the user runs `ezv login` (or `ezv init`) in a terminal; which providers are used is theirs to change too (`ezv providers`). A job stopped by something only they can fix (on "
+                "a provider's side, or a limit of their own) has `blocked` in ezv_status: tell the user its fix and url, and when they say it is fixed, ezv_resume carries on "
                 "(nothing made is lost or paid twice). With ask=true, ezv_script and ezv_make first read the "
                 "idea and the user's files and may stop with `questions` in ezv_status: ask the user them (with your own question tool when you "
                 "have one, options as offered, their own words always allowed), then ezv_answer. For several videos with the same characters and rules, "
@@ -89,13 +90,7 @@ JOBS = {}  # pid -> Popen, so finished children are reaped (a zombie still answe
 
 
 def _alive(pid) -> bool:
-    if pid in JOBS:
-        return JOBS[pid].poll() is None
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    return JOBS[pid].poll() is None if pid in JOBS else spend.alive(pid)
 
 
 def _job(d) -> dict:
@@ -134,7 +129,7 @@ def status(slug, lines=25) -> dict:
     if job and not running and not err and not waiting and (st.get("stage") not in (None, "done") or not written or (kind == "revise" and not last.startswith("revise ✓"))):
         err = last or "the job ended early"  # it died without a word in status.json (a revise that worked ends on its ✓ line)
     out = d / "out"
-    blocked = engine.api.blocked(err) if err and not running else None  # to fix on OpenRouter's side, then ezv_resume
+    blocked = engine.api.blocked(err) if err and not running else None  # to fix on a provider's side, or their own limit, then ezv_resume
     if blocked:
         blocked["through"] = not written and (kind == "make" or (kind == "answer" and ask.get("then") != "script"))  # script and video in one go
     return {"slug": d.name, "folder": str(d), "running": running, "job": kind, "started": job.get("started"), "stage": st.get("stage"), "error": err,
@@ -179,6 +174,12 @@ def _universe(slug) -> dict:
     return out | {"running": running, "stage": st.get("stage"), "started": job.get("started"), "job": job.get("args"), "error": err, "blocked": engine.api.blocked(err) if err else None}
 
 
+def _limits(d) -> list:
+    """What stands above a video's own budget: its universe's limit and the month's."""
+    with spend.locked():
+        return [{"kind": x["kind"], "name": x["name"], "cap": x["cap"], "used": round(x["used"] + x["held"], 4)} for x in spend.limits(d)]
+
+
 def _of(slug, universe_, cast) -> list:
     if universe_:
         universe.load(universe_)
@@ -203,10 +204,19 @@ def build() -> MCPServer:
             return app.tool(description=description)(safe)
         return register
 
-    @tool(description="Check the setup: config, whether the OpenRouter key is set (never its value), credit left, ffmpeg/Node/yt-dlp, the renderer.")
+    @tool(description="Check the setup: config, whether a key is set (never its value), ffmpeg/Node/yt-dlp, the renderer, and `providers`: OpenRouter and fal, each with `on`, "
+                          "`key` (whether there is one), `left` ($ of credit; null when the key may not read it) and `error`; `use_first` (cheapest, openrouter or fal) and `fallback` "
+                          "(when that one cannot, the other makes it with the same model). Changing those is the person's: the app's Settings or `ezv providers` in a terminal.")
     def ezv_doctor() -> dict:
         from . import setup
-        return setup.doctor()
+        now = setup.providers()
+        return setup.doctor(now=now) | {"providers": now}
+
+    @tool(description="What was spent this month (all of it and by provider) and the person's spending limits: `month` for everything, `universe` for each one (its "
+                          "cast and episodes together), `video` for each video that does not say otherwise ($; null: none, a video then has its quality's own). Free. "
+                          "The limits are the person's: only they change them, in the app's Settings or with `ezv limits` in a terminal; never do it for them.")
+    def ezv_limits() -> dict:
+        return spend.summary()
 
     @tool(description="What ezv can make: modes (low/medium/high: quality and budget), formats (short, tiktok, reel, youtube, landscape, square, "
                           "portrait), video types (templates, incl. the user's own), every setting, voices and camera moves.")
@@ -232,7 +242,7 @@ def build() -> MCPServer:
         got, why = dice.pick(idea, writer.kinds_of(files)) if t == dice.AUTO else (t, "")
         s = presets.resolve(mode or None, format or None, settings, kind=got or dice.FALLBACK)
         return {"settings": s, "dice": dice.roll(got or dice.FALLBACK, s), "script_usd": writer.script_usd(s, idea),
-                "read_usd": writer.read_usd(s, idea, len(files or [])), "directed": writer.directed(idea), "kind": got or "", "why": why}
+                "read_usd": writer.read_usd(s, idea, len(files or [])), "script_by": engine.api.first("text", s["llm"]), "directed": writer.directed(idea), "kind": got or "", "why": why}
 
     @tool(description="Create a video folder with settings and dice, for you to write the plan yourself (then ezv_plan to save it). Free.")
     def ezv_new(slug: str, type: str = "", format: str = "", mode: str = "", settings: dict | None = None) -> dict:
@@ -261,9 +271,9 @@ def build() -> MCPServer:
         ok, report = _captured(lambda: engine.check(d, engine.load(d), online=False))
         return {"saved": str(f), "ok": bool(ok), "check": report}
 
-    @tool(description="Validate a plan and estimate its cost against its budget and the OpenRouter balance (free). Fix every ✗ before ezv_run. "
+    @tool(description="Validate a plan and estimate its cost against its budget and the credit left (free). Fix every ✗ before ezv_run. "
                           "`estimate` is the whole video, `left` what a run would still pay for ($ by kind; what is already made is not paid "
-                          "again), `scenes` what is made and still to make for each scene, `stale` whether the finished video shows an earlier plan, "
+                          "again), `paid_by` that sum by the provider asked first (openrouter, fal: $), `scenes` what is made and still to make for each scene, `stale` whether the finished video shows an earlier plan, "
                           "`revise_usd` about what an ezv_revise costs. online=false skips the balance.")
     def ezv_check(slug: str, online: bool = True) -> dict:
         d = config.video_dir(slug)
@@ -271,9 +281,10 @@ def build() -> MCPServer:
         ok, report = _captured(lambda: engine.check(d, plan, online=online))
         from . import writer
         out = {"ok": bool(ok), "report": report, "spent": round(engine.api.spent(d), 4), "budget": plan["settings"]["max_cost"],
-               "stale": engine.stale(d), "revise_usd": writer.revise_usd(d), "undo": (d / "plan.prev.json").exists()}
+               "limits": _limits(d), "stale": engine.stale(d), "revise_usd": writer.revise_usd(d), "undo": (d / "plan.prev.json").exists()}
         try:
-            out |= {"estimate": engine.estimate(plan), "left": engine.estimate(plan, d), "scenes": engine.scenes(d, plan)}
+            left = engine.estimate(plan, d)
+            out |= {"estimate": engine.estimate(plan), "left": left, "paid_by": engine.payers(plan, left), "revise_by": engine.api.first("text", plan["settings"]["llm"]), "scenes": engine.scenes(d, plan)}
         except (KeyError, TypeError, AttributeError):  # a plan too broken to price: the report says what is wrong with it
             pass
         return out
@@ -385,13 +396,16 @@ def build() -> MCPServer:
                       "episode is made with them), `episodes`, the last `pitches`, a running job, and `usd`, what a portrait and a pitch cost. No slug and `name` starts one: "
                       "`rules` is what it is about, its tone, what always and never happens; `look` the look of every picture (empty: one is rolled and "
                       "stays); `story` alone or continues (each episode carries on from the last); type, format, mode and settings are its episodes' defaults. "
-                      f"slug and `change` edits it for the episodes to come: {{{', '.join(universe.FIELDS)}}} and any setting of its episodes ({{\"talk\": \"acted\"}}; empty: back to the default); budget caps what its cast and pitches may cost in total.")
+                      f"slug and `change` edits it for the episodes to come: {{{', '.join(k for k in universe.FIELDS if k != 'limit')}}} and any setting of its episodes ({{\"talk\": \"acted\"}}; empty: back to the default); budget caps what its cast and pitches may cost in total. "
+                      "`limit` caps the universe as a whole, cast and episodes (`total_usd` is what it cost so far): the person's to change, in the app or with `ezv universe edit`, not from here.")
     def ezv_universe(slug: str = "", name: str = "", rules: str = "", look: str = "", story: str = "alone", type: str = "", format: str = "", mode: str = "",
                      settings: dict | None = None, change: dict | None = None) -> dict:
         if not slug:
             _shape(type, format, mode, settings)  # an unknown setting is said at once
             slug = universe.create(name, rules, look, story, type or None, format or None, mode or None, settings)["slug"]
         elif change:
+            if "limit" in change:
+                raise ToolError(f"a universe's spending limit is the person's to change: on its page in the app, or `ezv universe edit {slug} limit=<$>` in their terminal")
             universe.edit(slug, change)
         return _universe(slug)
 

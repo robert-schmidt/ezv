@@ -1,7 +1,7 @@
 # ezv director's guide
 
-ezv turns a one-line idea into a finished video. You (an AI tool or a person) direct; ezv produces. Every model runs through
-OpenRouter; the edit is rendered locally with Remotion. Each video is a folder: `<workdir>/<slug>/plan.json` is the source of truth.
+ezv turns a one-line idea into a finished video. You (an AI tool or a person) direct; ezv produces. Every model runs on the
+user's OpenRouter or fal account; the edit is rendered locally with Remotion. Each video is a folder: `<workdir>/<slug>/plan.json` is the source of truth.
 
 ## Workflow
 

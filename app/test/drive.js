@@ -17,13 +17,13 @@ module.exports = async (win, app, asked) => {
       ok(/uv tool install/.test(last().detail), `installing is asked first, with the command: ${last().detail.slice(0, 60)}`);
       await until('the install', `[...document.querySelectorAll('.needs li.ok b')].some((b) => b.textContent === 'ezv command line')`, 240000);
       ok((await text('#fixlog')).includes('Done.'), 'Install puts the CLI there and the app finds it');
-      ok((await js(`return [...document.querySelectorAll('.needs li.miss b')].map((b) => b.textContent).join(', ')`)).startsWith('OpenRouter, ffmpeg, Node.js'), 'what is still missing is listed, each with a way to get it');
+      ok(/^OpenRouter( or fal)?, ffmpeg, Node\.js/.test(await js(`return [...document.querySelectorAll('.needs li.miss b')].map((b) => b.textContent).join(', ')`)), 'what is still missing is listed, each with a way to get it');
       await shot('f2-cli-installed');
       console.log('e2e ok');
       return app.exit(0);
     }
     await until('the first screen', `document.querySelector('.start h1')`);
-    ok((await text('.notice p')).includes('not signed in to OpenRouter'), 'before signing in the first screen says so and offers setup');
+    ok((await text('.notice p')).includes('not connected to OpenRouter or fal'), 'before signing in the first screen says so and offers setup');
     ok(await js(`return document.querySelector('#idea textarea').disabled`), 'and nothing can be started');
     ok(await js(`return ['settings', 'about'].every((v) => { const b = document.querySelector('#side [data-view=' + v + ']'); return b.querySelector('svg') && b.getAttribute('aria-label') && b.title && !b.textContent.trim(); })`),
       'Settings and About are icons, each with a name for a pointer and for a screen reader');
@@ -47,7 +47,7 @@ module.exports = async (win, app, asked) => {
     await click('[data-view=settings]');
     await until('settings', `document.querySelector('.needs')`);
     ok(await js(`return document.querySelectorAll('.needs li.ok').length`) >= 4, 'settings list what ezv needs and what is there');
-    const needs = (cls) => js(`return [...document.querySelectorAll('.needs li${cls}')].find((li) => li.querySelector('b').textContent === 'OpenRouter')?.textContent || ''`);
+    const needs = (cls) => js(`return [...document.querySelectorAll('.needs li${cls}')].find((li) => li.querySelector('b').textContent.startsWith('OpenRouter'))?.textContent || ''`);
     ok((await needs('.miss')).includes('Sign in'), 'OpenRouter is listed with the other things ezv needs, and signing in is what is missing');
     await shot('6-settings');
 
@@ -306,7 +306,7 @@ module.exports = async (win, app, asked) => {
     await until('settings', `document.querySelector('.needs')`);
     const real = await js(`return S.app.version`);
     await js(`S.app.version = '0.2.3'; renderSettings()`);
-    ok(/older than this app expects \(0\.9\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
+    ok(/older than this app expects \(0\.10\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
     await click('#signin [data-act=login]');
     await until('the note about signing in', `/needs a newer ezv command line than 0\\.2\\.3/.test(document.querySelector('#toast').textContent)`);
     ok(await js(`return !document.querySelector('#signin .live')`), 'and signing in asks for the update instead of failing');
@@ -315,9 +315,9 @@ module.exports = async (win, app, asked) => {
     // a balance as the CLI reports one (the test key has none), and a new version as the updater reports one
     await click('[data-view=settings]');
     await until('settings again', `document.querySelector('.needs')`);
-    await js(`S.doctor = { ...S.doctor, key: 'set', openrouter: 'ok, $4.20 credit' }; credit(); renderSettings()`);
+    await js(`S.doctor.providers.openrouter = { on: true, key: true, left: 4.2, cap: null, error: null, why: null }; credit(); renderSettings()`);
     ok((await text('#credit')) === '$4.20 credit on OpenRouter', `the balance says whose it is: ${await text('#credit')}`);
-    ok((await needs('.ok')).includes('$4.20 credit'), 'and OpenRouter is ticked in the list of needs, with the credit left');
+    ok((await needs('.ok')).includes('$4.20 left') && (await text('.providers li')).includes('$4.20 left'), 'and OpenRouter is ticked in the list of needs, with the credit left');
     await shot('6b-openrouter');
     ok(await js(`return document.querySelector('#update').hidden`), 'no update is offered until one is downloaded');
     win.webContents.send('update', { state: 'ready', version: '9.9.9' });

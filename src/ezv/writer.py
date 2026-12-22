@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import api, config, dice, engine, presets, universe
+from . import api, config, dice, engine, presets, spend, universe
 
 GUIDE = (Path(__file__).parent / "GUIDE.md").read_text()
 # the order the writer answers in: the outline first, so the scenes are written to follow it
@@ -161,7 +161,7 @@ def kind(d, name, idea, files, st, think=True) -> tuple:
     if name != dice.AUTO:
         return name, ""
     got, why = dice.pick(idea, files)
-    if got or not think or not idea.strip() or not config.api_key():
+    if got or not think or not idea.strip() or not config.providers():
         return got or dice.FALLBACK, why or "the default"
     names = [n for n in dice.names() if files or not dice.template(n).get("own")]
     ask_ = KIND.format(kinds="\n".join(f"- {n}: {dice.template(n).get('about', '')}" for n in names), idea=idea[:4000])
@@ -333,13 +333,15 @@ def script_usd(st, idea="") -> float:
     return round(one * (2 if st.get("edit") else 1) + (0 if not st.get("research") else 0.03 + one / 2 if st["mode"] == "high" else 0.05), 4)
 
 
-def budget_lines(plan) -> list:
+def budget_lines(plan, left=None) -> list:
+    """left: $ before the author's other limits (the month's, the universe's), when that is less than the video's own."""
     st, dc = plan["settings"], plan["dice"]
+    cap = min(st["max_cost"], st["max_cost"] if left is None else max(left, 0))
     usd_s = engine.clip_usd_s(st)
     talk_s, least = engine.talk_usd_s(st), min([x for x in api.model("video", st["video_model"]).get("supported_durations") or [5] if x > 0] or [5])
     fixed = dc["scenes"] * engine.still_usd(st["image_model"]) + dc["seconds"] * 2.5 * 6 * api.tts_usd_char(st["tts_model"]) + 0.15
-    room = max(0.0, st["max_cost"] * 0.85 - fixed)
-    out = [f"- Budget: ${st['max_cost']:.2f} for everything. Stills cost ~${fixed / max(dc['scenes'], 1):.2f} each; "
+    room = max(0.0, cap * 0.85 - fixed)
+    out = [f"- Budget: ${cap:.2f} for everything. Stills cost ~${fixed / max(dc['scenes'], 1):.2f} each; "
            f"AI clips (video/t2v) cost ${usd_s:.3f}/s and bill at least {least} s each: at most ~{int(room / usd_s)} s of AI clips in total."]
     if st.get("talk") == "acted":
         out.append(f"- Talk scenes are ACTED, ${talk_s:.2f}/s out of that budget (~{int(room / talk_s)} s if you used no clips): the talk scenes that follow each other in one "
@@ -354,7 +356,7 @@ def budget_lines(plan) -> list:
     return out
 
 
-def brief(plan, idea, research_text) -> str:
+def brief(plan, idea, research_text, left=None) -> str:
     st, dc = plan["settings"], plan["dice"]
     W, H = presets.size(st["aspect"])
     kinds = ", ".join(f"{k} (weight {v})" for k, v in dc["kinds"].items())
@@ -380,7 +382,7 @@ def brief(plan, idea, research_text) -> str:
         f"MODE: {st['mode']}. Captions: {dc['captions']}. Chapters: {'yes (scene 0 starts one; 3+ chapters)' if st.get('chapters') else 'no'}. "
         f"Thumbnails: {st.get('thumbs', 0)}" + (" (the free form: {\"scene\", \"text\"})" if st.get("thumbs") and st["mode"] == "low" else "")
         + f". Real footage: {'allowed via query' if st.get('footage') != 'off' else 'off: generate everything'}.",
-        *budget_lines(plan),
+        *budget_lines(plan, left),
     ]
     if w:
         lines.insert(1, universe.brief(w) + "\n")
@@ -657,7 +659,7 @@ def write(d, plan, idea, research_text=""):
               "original; respect the dice, the budget and the rules. If the idea already gives lines to be spoken, a list of scenes or "
               "other directions, those are the author's: keep them as written and build the rest around them. Never name footage sources or licences, and never write chapter "
               "timestamps, in the description: ezv appends the real credits and chapters after the render. Output JSON only.")
-    msgs, was = [{"role": "system", "content": system}, {"role": "user", "content": brief(plan, idea, research_text)}], api.spent(d)
+    msgs, was = [{"role": "system", "content": system}, {"role": "user", "content": brief(plan, idea, research_text, spend.room(d, None))}], api.spent(d)
     for attempt in range(2):
         body = ask(d, plan, msgs)
         patch(plan, body)

@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ezv-video"
-version = "0.9.1"
-description = "ezv: an AI video director for any AI coding tool. One line in, a finished video out (Shorts, TikTok, Reels, YouTube): script with dialogue and camera directions, voices, consistent characters, AI clips, licensed footage, music, captions, render. OpenRouter for every model, Remotion for the edit."
+version = "0.10.0"
+description = "ezv: an AI video director for any AI coding tool. One line in, a finished video out (Shorts, TikTok, Reels, YouTube): script with dialogue and camera directions, voices, consistent characters, AI clips, licensed footage, music, captions, render. OpenRouter or fal for every model, Remotion for the edit."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-keywords = ["video", "ai video", "video generation", "mcp", "claude code", "copilot", "opencode", "openrouter", "remotion", "shorts", "tiktok", "youtube", "text to video", "director"]
+keywords = ["video", "ai video", "video generation", "mcp", "claude code", "copilot", "opencode", "openrouter", "fal", "remotion", "shorts", "tiktok", "youtube", "text to video", "director"]
 dependencies = [
     "mcp>=2.0,<3",   # `ezv mcp`: the server AI coding tools talk to
     "numpy>=1.24",   # the procedural music only (a pure-Python pluck loop is ~50x slower)

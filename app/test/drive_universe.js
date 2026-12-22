@@ -147,6 +147,74 @@ module.exports = async (win, app, asked) => {
     ok(await js(`return S.u.settings.length === 30 && !('talk' in S.u.settings) && (await ezv.tool('ezv_plan', { slug: ${JSON.stringify(first)} })).universe.rules !== 'Now it is a bakery.'`), 'new rules count from the next episode; the ones written keep theirs');
     ok(await js(`return document.querySelectorAll('.shelf button').length === 2`), 'and the page shows both episodes');
 
+    // fal beside OpenRouter: connected with a key, switched, asked first; the price then names whose money it is
+    await click('#side footer [data-view=settings]');
+    await until('the providers', `document.querySelector('#falkey') && !document.querySelector('#spending').hidden`);
+    ok(await js(`return document.querySelector('[name=fal]').disabled && !document.querySelector('[name=first]')`) && (await text('#credit')) === '$9.00 credit on OpenRouter', 'without a key fal cannot be switched on, and there is nothing to choose between');
+    await js(`const f = document.querySelector('#falkey'); f.closest('details').open = true; f.key.value = 'only-one-part-00000'; f.requestSubmit()`);
+    await until('the refusal', `/not a fal key/.test(document.querySelector('#toast').textContent)`);
+    await js(`const f = document.querySelector('#falkey'); f.key.value = 'stand-in-key-id:only-a-stand-in-secret'; f.requestSubmit()`);
+    await until('both to be on', `document.querySelector('[name=fal]')?.checked && document.querySelector('[name=first]:checked')?.value === 'cheapest' && document.querySelector('[name=fallback]').checked`);
+    ok((await text('#credit')) === '$9.00 OpenRouter, $8.10 fal' && (await text('.needs li:nth-child(2)')).includes('$9.00 left on OpenRouter, $8.10 left on fal'), `a pasted key switches fal on, and both balances are shown: ${await text('#credit')}`);
+    ok(!(await js(`return document.body.innerHTML`)).includes('only-a-stand-in-secret'), 'the key itself is nowhere on the page');
+    await shot('u10-providers');
+    await click('[name=first][value=fal]');
+    await until('fal to be first', `S.doctor.providers.use_first === 'fal' && document.querySelector('[name=first][value=fal]')?.checked && !document.querySelector('[name=first]').disabled`);
+    await click('[name=fallback]');
+    await until('no fallback', `S.doctor.providers.fallback === false && document.querySelector('[name=fallback]')?.checked === false`);
+    ok(true, 'who is asked first, and whether the other steps in, are kept by the command line');
+    await click('[data-universe=night-shift]');
+    await until('the page once more', `document.querySelector('.face.add')`);
+    asked.refuse = true;
+    await click('[data-char=maya-at-75]');
+    await fill('#redraw', { change: 'a blue scarf' });
+    await send('#redraw');
+    await sleep(500);
+    ok(/^It is paid from your fal credit \(\$8\.10 left\)\./.test(last().detail), `the price names the account that pays: ${last().detail.slice(0, 60)}`);
+    asked.refuse = false;
+    await send('#redraw');
+    await until('her blue scarf', `document.querySelectorAll('.tries button').length === 2 && !S.u.running`, 20000);
+    ok(/\tfal\n$/.test(fs.readFileSync(path.join(videos, 'night-shift', 'cost.log'), 'utf8')), 'and fal drew it, as the record says');
+    await click('[data-act=closeChar]');
+
+    // limits: for all of a universe, on its page; for the month and each video, in Settings. One that is reached pauses the job
+    await click('[data-act=editUniverse]');
+    await fill('#universe', { limit: '20' });
+    await send('#universe');
+    await until('the universe’s limit', `/of \\$20\\.00 in all/.test(document.querySelector('.tags .spent').textContent)`);
+    ok(await js(`return S.u.own_limit === 20`), `a universe has a limit of its own: ${await text('.tags .spent')}`);
+    await click('#side footer [data-view=settings]');
+    await until('the spending', `!document.querySelector('#spending').hidden`);
+    await fill('#limits', { month: '0.05', video: '2.5' });
+    await send('#limits');
+    await until('the month’s limit', `document.querySelector('#spending progress')`);
+    const month = (await text('.month')).replace(/\s+/g, ' ').trim();
+    ok(/^\w+ \$0\.\d\d of \$0\.05$/.test(month) && /OpenRouter \$0\.\d\d, fal \$0\.01/.test(await text('#spending .from')), `the month is measured against its limit, by provider: ${month}. ${(await text('#spending .from')).trim()}`);
+    await js(`document.querySelector('#spending').scrollIntoView({ block: 'end' })`);
+    await shot('u11-spending');
+    await click('#new');
+    await until('the new video’s own limit', `document.querySelector('#idea').max_cost.placeholder === '2.50'`);
+    ok(true, 'a new video starts from the limit set for each video');
+    await click('[data-universe=night-shift]');
+    await until('the page yet again', `document.querySelector('.face.add')`);
+    await click('[data-char=maya-at-75]');
+    await fill('#redraw', { change: 'a green scarf' });
+    await send('#redraw');
+    await until('the month to be full', `/Your limit for this month is reached/.test(document.querySelector('#char').textContent)`, 20000);
+    ok(/Raise it in Settings/.test(await text('#char .bad')) && await js(`return document.querySelectorAll('.tries button').length === 2`), 'a portrait that would pass it is not drawn, and the page says which limit and where to raise it');
+    await shot('u12-month-full');
+    await click('[data-act=closeChar]');
+    await js(`await ezv.limits({ month: '0.02' }); await tool('ezv_revise', { slug: ${JSON.stringify(first)}, change: 'shorter', wait_seconds: 0 }); show('video', ${JSON.stringify(first)})`);
+    await until('the video to pause', `document.querySelector('#fixit').open`, 30000);
+    ok(/limit for this month/.test(await text('#fixit h2')) && await js(`return !!document.querySelector('#fixit [data-view=settings]') && document.querySelector('#fixit summary').textContent === 'What ezv said'`), `a video pauses on it too: ${await text('#fixit h2')}`);
+    await shot('u13-paused');
+    await click('#fixit [data-view=settings]');
+    await until('the limits again', `document.querySelector('#limits')`);
+    await fill('#limits', { month: '' });
+    await send('#limits');
+    await until('no limit', `!document.querySelector('#spending progress')`);
+    ok(true, 'and an empty field takes the limit away');
+
     // the universe gone, its episodes are videos of their own
     fs.rmSync(path.join(videos, 'night-shift'), { recursive: true });
     await js(`await refreshList(); show('video', ${JSON.stringify(first)})`);

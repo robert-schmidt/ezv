@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, api, config, dice, engine, presets, universe
+from . import __version__, api, config, dice, engine, presets, spend, universe
 
 SHAPE_FLAGS = {  # flag → setting (the rest via --set key=value)
     "aspect": "aspect", "res": "res", "fps": "fps", "length": "length", "max-cost": "max_cost", "image-model": "image_model",
@@ -130,7 +130,8 @@ def universes(a):
         return
     if a.what in ("show", "edit", "recast"):
         u = universe.view(a.slug)
-        print(f"{u['name']} ({u['slug']}): {u['type']} · {u['format']} · {u['mode']} · {universe.STORIES[u['story']]} · ${u['spent_usd']:.2f} spent on its cast\n  look: {u['look']}\n  {u['rules']}")
+        cap = f" of ${u['limit']:.2f} at most" if u["limit"] else ""
+        print(f"{u['name']} ({u['slug']}): {u['type']} · {u['format']} · {u['mode']} · {universe.STORIES[u['story']]} · ${u['spent_usd']:.2f} spent on its cast, ${u['total_usd']:.2f} in all{cap}\n  look: {u['look']}\n  {u['rules']}")
         for k, c in u["characters"].items():
             print(f"  {k:20} {c['name']}: {c['look']} · voice {c['voice']}, {c['delivery']}" + (f" · in “{c['locked']}”, so they stay as they are" if c["locked"] else ""))
         print(f"  episodes: {', '.join(u['episodes']) or 'none yet'}")
@@ -140,12 +141,21 @@ def run(argv=None):
     p = argparse.ArgumentParser(prog="ezv", description="ezv: an AI video director. One line in, a finished video out.")
     p.add_argument("--version", action="version", version=f"ezv {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
-    x = sub.add_parser("init", help="first-time setup: OpenRouter key and defaults")
+    x = sub.add_parser("init", help="first-time setup: keys and defaults")
     x.add_argument("--key", help="OpenRouter API key; '-' reads it from stdin (else asked, hidden, or $OPENROUTER_API_KEY)")
+    x.add_argument("--fal-key", help="fal API key, to use fal too or instead; '-' asks for it, hidden, or reads it from stdin")
     x.add_argument("--mode"), x.add_argument("--format"), x.add_argument("--type"), x.add_argument("--workdir")
     x.add_argument("--deny", help="comma-separated model id prefixes never to use, e.g. google/")
     x = sub.add_parser("login", help="sign in with OpenRouter in the browser (instead of pasting a key)")
     x.add_argument("--no-browser", action="store_true", help="print the address instead of opening it")
+    x = sub.add_parser("providers", help="who makes things, OpenRouter or fal, with the credit left: which are on, which is asked first")
+    x.add_argument("--openrouter", choices=["on", "off"]), x.add_argument("--fal", choices=["on", "off"])
+    x.add_argument("--first", choices=["cheapest", "openrouter", "fal"], help="which one is asked first for each thing (default: the cheaper one)")
+    x.add_argument("--fallback", choices=["on", "off"], help="when that one cannot (no credit, busy, offline), the other makes it with the same model (default: on)")
+    x = sub.add_parser("limits", help="what was spent this month, and what you will spend at most: a month, a universe, a video")
+    x.add_argument("--month", metavar="$", help="everything together, each calendar month (0: no limit)")
+    x.add_argument("--universe", metavar="$", help="each universe, its cast and its episodes together, unless it has its own (`ezv universe edit <slug> limit=$`)")
+    x.add_argument("--video", metavar="$", help="each video, unless it says otherwise (0: by quality, $1 / $4 / $15)")
     sub.add_parser("setup", help="install the renderer (Remotion, one time)")
     sub.add_parser("doctor", help="check tools, key, credit and renderer")
     x = sub.add_parser("options", help="modes, formats, types, settings, voices, cameras")
@@ -217,11 +227,23 @@ def run(argv=None):
 
     if a.cmd == "init":
         from . import setup
-        setup.init(a.key, a.mode, a.format, a.type, a.workdir, a.deny)
+        setup.init(a.key, a.mode, a.format, a.type, a.workdir, a.deny, fal_key=a.fal_key)
         print("next: `ezv setup` (renderer), then `ezv make \"your idea\" --mode low`")
     elif a.cmd == "login":
         from . import setup
         setup.login(browser=not a.no_browser)
+    elif a.cmd == "providers":
+        from . import setup
+        now = setup.providers(a.first, a.fallback, openrouter=a.openrouter, fal=a.fal)
+        for who in config.KEYS:
+            print(f"  {api.NAME[who]:11} {setup.says(who, now[who])}")
+        print(f"  asked first: {api.NAME.get(now['use_first'], 'the cheaper one')} · when it cannot, " + ("the other makes it with the same model" if now["fallback"] else "the job stops"))
+    elif a.cmd == "limits":
+        s = spend.set_limits(month=a.month, universe=a.universe, video=a.video) if (a.month, a.universe, a.video) != (None,) * 3 else spend.summary()
+        at = lambda k, none: f"${s['limits'][k]:.2f}" if s["limits"][k] else none
+        print(f"  {s['month']}: ${s['spent']:.2f} spent" + (f" ({', '.join(f'{k} ${v:.2f}' for k, v in s['by'].items())})" if s["by"] else "")
+              + (f", ${s['being_made']:.2f} being made" if s["being_made"] else ""))
+        print(f"  at most: {at('month', 'no limit')} a month · {at('universe', 'no limit')} a universe · {at('video', 'by quality, $1 / $4 / $15,')} a video")
     elif a.cmd == "setup":
         from . import setup
         print("renderer ✓", setup.ensure_remotion())
@@ -340,12 +362,12 @@ def run(argv=None):
 def main(argv=None):
     try:
         run(argv)
-    except api.Blocked as e:  # something to fix on OpenRouter's side: what, and how to carry on; the error itself stays the last line
-        b = api.blocked(str(e)) or {"title": "OpenRouter said no", "fix": "", "url": None}
+    except api.Blocked as e:  # something to fix on a provider's side: what, and how to carry on; the error itself stays the last line
+        b = api.blocked(str(e)) or {"title": "The provider said no", "fix": "", "url": None}
         print(f"\n{b['title']}. {b['fix']}{' ' + b['url'] if b['url'] else ''}\nNothing made so far is lost or paid for again: once it is fixed, "
               "run the same command again (`ezv run <slug>` when the script is already written).", flush=True)
         sys.exit(str(e))
-    except RuntimeError as e:  # a budget stop, or OpenRouter or a model saying no: one line, where the app and a person look, not a traceback
+    except RuntimeError as e:  # a budget stop, or a provider or a model saying no: one line, where the app and a person look, not a traceback
         sys.exit(str(e))
 
 

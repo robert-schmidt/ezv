@@ -14,7 +14,7 @@ const ABOUT = require('./about.json');
 if (process.env.EZV_APP_DATA) app.setPath('userData', process.env.EZV_APP_DATA);  // tests keep their own settings
 
 const WIN = process.platform === 'win32';
-const TOOLS = new Set(['ezv_doctor', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop', 'ezv_revise', 'ezv_undo', 'ezv_post', 'ezv_answer', 'ezv_resume',
+const TOOLS = new Set(['ezv_doctor', 'ezv_limits', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop', 'ezv_revise', 'ezv_undo', 'ezv_post', 'ezv_answer', 'ezv_resume',
   'ezv_universes', 'ezv_universe', 'ezv_character', 'ezv_recast', 'ezv_pitch']);
 const SLUG = /^[A-Za-z0-9][\w.-]*$/;  // a folder name in the videos folder, never a path
 const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
@@ -157,6 +157,9 @@ async function state() {
     mac: process.platform === 'darwin', about: ABOUT, fixes: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v ? v.map((a) => path.basename(a) === a || a.includes(' ') ? a : path.basename(a)).join(' ') : null])) };
 }
 
+const USD = /^\d{1,6}(\.\d+)?$/, ONOFF = /^(on|off)$/;
+const flags = (to, may) => Object.entries(to || {}).filter(([k, v]) => Object.hasOwn(may, k) && may[k].test(String(v))).flatMap(([k, v]) => [`--${k}`, String(v)]);
+
 const handlers = {
   state,
   async tool(name, args = {}) {
@@ -173,11 +176,15 @@ const handlers = {
     return ezv.call(name, args);
   },
   // the key goes from the field to `ezv init` over stdin and is stored by the CLI (0600); the app keeps no copy
-  async setKey(key) {
+  async setKey(key, who) {
     key = String(key || '').trim();
     if (!/^\S{16,}$/.test(key)) return { ok: false, error: 'That does not look like a key.' };
-    return run(cli, ['init', '--key', '-'], key);
+    return run(cli, ['init', who === 'fal' ? '--fal-key' : '--key', '-'], key);
   },
+  // Who is paid and how much at most is the person's to say: commands of their own, never tools that an AI connected to ezv could call
+  providers: (to) => run(cli, ['providers', ...flags(to, { openrouter: ONOFF, fal: ONOFF, fallback: ONOFF, first: /^(cheapest|openrouter|fal)$/ })]),
+  limits: (to) => run(cli, ['limits', ...flags(to, { month: USD, universe: USD, video: USD })]),
+  universeLimit: async (slug, usd) => (SLUG.test(String(slug)) && USD.test(String(usd)) ? run(cli, ['universe', 'edit', slug, `limit=${usd}`]) : { ok: false, error: 'The limit is an amount in $.' }),
   // Sign in with OpenRouter: `ezv login` opens OpenRouter's page in the browser, waits for the answer on this computer and stores
   // the key OpenRouter makes. The app never sees the key or a password. Tests get the address instead of an open browser.
   async login() {
@@ -210,8 +217,8 @@ const handlers = {
     if (what === 'link') {
       const url = Object.hasOwn(ABOUT.links, arg) ? ABOUT.links[arg] : '';  // only the links the app ships with
       if (/^https:\/\//.test(url)) await shell.openExternal(url);
-    } else if (what === 'openrouter') {  // the page OpenRouter named for the fix (a key's own page): OpenRouter's site and nothing else
-      const url = URL.canParse(arg) && new URL(arg).origin === 'https://openrouter.ai' ? String(arg) : '';
+    } else if (what === 'fix') {  // the page named for the fix (a key's own page, where credit is added): these two sites and nothing else
+      const url = URL.canParse(arg) && ['https://openrouter.ai', 'https://fal.ai'].includes(new URL(arg).origin) ? String(arg) : '';
       if (url && process.env.EZV_APP_DRIVE && !app.isPackaged) asked.opened = url; else if (url) await shell.openExternal(url);
     } else if (what === 'show') {
       const p = inside(arg, 'out', 'video.mp4');

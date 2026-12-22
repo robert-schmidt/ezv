@@ -1,11 +1,16 @@
 """Offline checks: no network, no spend. `pytest` (or `python -m pytest`)."""
 import asyncio
 import json
+import os
 import shutil
+import subprocess
+import sys
+import threading
+import time
 
 import pytest
 
-from ezv import api, config, dice, engine, presets, sources, writer
+from ezv import api, config, dice, engine, presets, sources, spend, writer
 
 CATALOG = api.catalog  # the real one: the fixture below stands in for it
 
@@ -136,7 +141,7 @@ def test_writer_chapters_are_replaced():
     assert "00:17" not in out and "Chapters" not in out and "Toby keeps the light." in out and "AI-generated." in out
 
 
-def test_fewer_clip_seconds_are_bought():
+def test_fewer_clip_seconds_are_bought(monkeypatch):
     low, hi = presets.resolve("low", "short"), presets.resolve("high", "short")
     assert (low["video_res"], low["stretch"], low["tts_model"]) == ("480p", 1.25, "elevenlabs/eleven-flash-v2.5") and hi["stretch"] == 1.1
     assert engine.stretch({"settings": low}) == 1.25 and engine.stretch({"settings": low}, {"sound": True}) == 1.0
@@ -144,7 +149,10 @@ def test_fewer_clip_seconds_are_bought():
     assert min(x for x in range(1, 16) if x >= need) == 6 and min(x for x in range(1, 16) if x >= need / 1.25) == 5
     scene = {"show": "video", "say": " ".join(["word"] * 40), "prompt": "p", "action": "a"}
     plan = {"settings": low | {"video_model": "x", "talk_model": "y"}, "scenes": [scene]}
-    assert engine.estimate(plan)["clips"] < engine.estimate(plan | {"settings": plan["settings"] | {"stretch": 1}})["clips"]
+    skus = {"cents_per_video_output_second_480p": "2", "cents_per_image_input": "1"}  # Grok's list: a cent for the picture a clip starts from
+    monkeypatch.setattr(api, "catalog", lambda kind: [{"id": "x", "supported_durations": list(range(1, 31)), "pricing_skus": skus}] if kind == "video" else [])
+    slowed, whole = engine.estimate(plan)["clips"], engine.estimate(plan | {"settings": plan["settings"] | {"stretch": 1}})["clips"]
+    assert (slowed, whole) == (0.31, 0.39)  # 15 s and 19 s, each with its picture: the lengths a run buys, not the exact need
     assert engine.still_usd("flux-x") == 0.03 and engine.still_usd("flux-x", 0.009) == 0.009 and engine.still_usd("flux-x") == 0.009  # learned
 
 
@@ -574,7 +582,7 @@ def test_what_a_real_writer_model_got_wrong_is_survived(home, monkeypatch, capsy
     assert engine.seen(who | {"scenes": [{"show": "talk", "speaker": "peg", "say": "Hello."}]}) == ["peg"]
 
     efforts, answers = [], ["", "{\"a\": 1}"]
-    monkeypatch.setattr(api, "model", lambda kind, mid: {"reasoning": {"supported_efforts": ["high", "low", "none"]}})
+    monkeypatch.setattr(api, "model", lambda kind, mid, who=None: {"reasoning": {"supported_efforts": ["high", "low", "none"]}})
     monkeypatch.setattr(api, "chat", lambda d, model, messages, cap, effort=None, **k: efforts.append(effort) or answers.pop(0))
     plan["scenes"] = [a]
     assert writer.ask(d, plan, [{"role": "user", "content": "x"}]) == {"a": 1} and efforts == ["low", "none"]  # no thinking the second time
@@ -605,8 +613,8 @@ def test_the_kind_is_picked_from_the_words_and_your_own_files(home, monkeypatch)
     roll = json.loads(roll.content[0].text)  # what the app shows under the idea, free, before anything is paid
     assert (roll["kind"], roll["why"], roll["dice"]["type"]) == ("transform", "from “older”", "transform")
 
-    monkeypatch.setattr(config, "api_key", lambda: "k")  # nothing in the words names a kind: the writer model reads the idea
-    monkeypatch.setattr(api, "model", lambda kind, mid: {})
+    monkeypatch.setattr(config, "providers", lambda: ["openrouter"])  # nothing in the words names a kind: the writer model reads the idea
+    monkeypatch.setattr(api, "model", lambda kind, mid, who=None: {})
     monkeypatch.setattr(api, "chat", lambda d, m, msgs, cap, **k: "Story.")
     d, plan = writer.new("keeper", "auto", "short", "low", idea="A lighthouse keeper and her stubborn cat ride out a storm", seed=1)
     assert plan["type"] == plan["dice"]["type"] == "story"
@@ -645,7 +653,7 @@ def test_questions_first_then_the_answers_shape_the_script(home, tmp_path, monke
     (tmp_path / "us.jpg").write_bytes(b"x")
     monkeypatch.setattr(writer, "look", lambda f: {"kind": "picture", "w": 1600, "h": 981})
     monkeypatch.setattr(writer, "glance", lambda d, m: "data:image/jpeg;base64,eA==")
-    monkeypatch.setattr(api, "model", lambda kind, mid: {"architecture": {"input_modalities": ["text", "image"]}})
+    monkeypatch.setattr(api, "model", lambda kind, mid, who=None: {"architecture": {"input_modalities": ["text", "image"]}})
     sent = []
     read = {"understood": "You two, growing older together, to music.", "files": {"mine/us.jpg": "a couple in their thirties on a beach at dusk"},
             "kind": "transform", "words": "none", "questions": [
@@ -1016,3 +1024,131 @@ def test_universe_tools_over_mcp(studio, home):
     for bad in (lambda: tool("ezv_universe", slug="nope"), lambda: tool("ezv_script", idea="x", universe="nope"), lambda: tool("ezv_script", idea="x", cast=["maya"]), lambda: tool("ezv_script")):
         with pytest.raises(Exception):
             bad()
+
+
+def test_every_limit_holds_and_says_which_one_it_is(home, monkeypatch, capsys):
+    from ezv import cli, mcp_server, universe
+    w, month = config.workdir(), time.strftime("%Y-%m")
+    old = w / "old"
+    old.mkdir(parents=True)
+    (old / "cost.log").write_text(f"{month}-01 10:00:00\timage a.jpg\t1.50000\n2020-01-01 10:00:00\timage b.jpg\t9.00000\n")  # from before spend.log
+    cli.main(["limits", "--month", "3", "--universe", "2", "--video", "1.5"])
+    assert "$1.50 spent (openrouter $1.50)" in (out := capsys.readouterr().out) and "$3.00 a month · $2.00 a universe · $1.50 a video" in out
+    assert presets.resolve("high", "short")["max_cost"] == 1.5 and presets.resolve("high", "short", {"max_cost": 9})["max_cost"] == 9
+    old.rename(w / "renamed")  # the same lines under another name are not spent again
+    assert spend.summary()["spent"] == 1.5 and spend.summary()["months"] == {"2020-01": 9.0, month: 1.5}
+    shutil.rmtree(w / "renamed")  # and a deleted video does not give its money back
+    assert spend.summary()["spent"] == 1.5
+
+    u = universe.create("Night Shift", type="story")
+    a, b = w / "ep-a", w / "ep-b"
+    for d in (a, b):
+        d.mkdir()
+        (d / "plan.json").write_text(json.dumps({"universe": {"slug": u["slug"]}}))
+    api.log_cost(universe.folder(u["slug"]), "image face", 0.2), api.log_cost(a, "clip", 0.8, "fal")
+    assert spend.summary()["by"] == {"openrouter": 1.7, "fal": 0.8}
+    with pytest.raises(api.BudgetError, match="budget: clip .* this video to \\$1.80, over max_cost \\$1.50"):
+        api.guard(a, 1.5, 1.0, "clip")
+    with pytest.raises(api.Blocked, match="limit: clip .* take this month to \\$3.10, over your limit of \\$3.00 a month") as e:
+        api.guard(w / "alone", 5, 0.6, "clip")
+    assert api.blocked(str(e.value))["why"] == "month"
+    shutil.rmtree(a)
+    cli.main(["limits", "--month", "off"])
+    with pytest.raises(api.Blocked, match="the universe “Night Shift” to \\$2.10, over its limit of \\$2.00") as e:  # the deleted episode counts
+        api.guard(b, 5, 1.1, "clip")
+    assert api.blocked(str(e.value))["why"] == "universe"
+    universe.edit(u["slug"], {"limit": "2.5"})  # its own instead of the one for all
+    api.guard(b, 5, 1.1, "clip")
+    v = universe.view(u["slug"])
+    assert (v["total_usd"], v["spent_usd"], v["limit"], v["own_limit"]) == (1.0, 0.2, 2.5, 2.5)
+    universe.edit(u["slug"], {"limit": ""})
+    assert universe.view(u["slug"])["limit"] == 2 and spend.room(b, 5) == 1.0
+    shutil.rmtree(universe.folder(u["slug"])), time.sleep(1.1)
+    assert universe.view(universe.create("Night Shift", type="story")["slug"])["total_usd"] == 0  # a new one of that name starts from nothing
+
+    app = mcp_server.build()
+    with pytest.raises(Exception, match="the person's to change"):
+        asyncio.run(app.call_tool("ezv_universe", {"slug": u["slug"], "change": {"limit": 100}}))
+    with pytest.raises(SystemExit, match="not an amount"):
+        spend.set_limits(month="lots")
+
+
+def test_a_run_past_a_limit_stops_before_it_pays_and_can_be_carried_on(home, monkeypatch, capsys):
+    from ezv import mcp_server
+    d, plan = writer.new("v", "explainer", "short", "low", seed=1)
+    plan |= {"title": "T", "style": "s", "scenes": [{"show": "image", "say": "One two three four five.", "prompt": "a cat"}]}
+    (d / "plan.json").write_text(json.dumps(plan))
+    api.log_cost(d, "script", 0.5)
+    spend.set_limits(month=0.5)
+    monkeypatch.setattr(api, "call", lambda *a, **k: pytest.fail("paid"))
+    monkeypatch.setattr(api, "balance", lambda: (10, None))
+    with pytest.raises(api.Blocked, match="what is left to make") as e:
+        engine.run(d, engine.load(d), ["images"])
+    assert "this month $0.50 of $0.50" in capsys.readouterr().out
+    (d / "job.json").write_text(json.dumps({"pid": 999999, "args": ["run", "v"]})), (d / "log.txt").write_text(f"…\n{e.value}\n")
+    st = mcp_server.status("v")
+    assert st["blocked"]["why"] == "month" and mcp_server._resume(d) == ["run", "v"] and mcp_server._limits(d) == [{"kind": "month", "name": time.strftime("%Y-%m"), "cap": 0.5, "used": 0.5}]
+    assert "Budget: $0.20 for everything" in writer.brief(plan, "x", "", 0.2)  # the writer plans with what is really left
+
+
+def test_calls_made_at_once_count_each_other(home, monkeypatch):
+    d, real, paid = config.video_dir("v"), time.sleep, []
+    monkeypatch.setattr(spend.time, "sleep", lambda s: real(min(s, 0.01)))
+
+    def one(est, bill, cap):
+        try:
+            with api.paying(d, cap, est, "x"):
+                real(0.05)
+                api.log_cost(d, "x", bill)
+                paid.append(bill)
+        except api.BudgetError:
+            pass
+
+    def at_once(n, *a):
+        ts = [threading.Thread(target=one, args=a) for _ in range(n)]
+        [t.start() for t in ts], [t.join(20) for t in ts]
+        assert not any(t.is_alive() for t in ts)
+    at_once(8, 0.3, 0.3, 1.0)
+    assert len(paid) == 3 and api.spent(d) == pytest.approx(0.9)  # before, all eight saw $0 spent and went ahead
+    at_once(8, 0.3, 0.1, 2.0)  # estimates run high: the last ones wait for the real bills instead of giving up
+    assert len(paid) == 11 and api.spent(d) == pytest.approx(1.7)
+    with spend.locked():
+        assert spend.holds() == {}
+
+
+def test_another_process_counts_while_it_lives_and_a_clip_it_ordered_after_it(home, monkeypatch):
+    d = config.video_dir("v")
+    receipt = d / "clips" / "c.mp4.job"
+    code = ("import sys, time\nfrom pathlib import Path\nfrom ezv import spend\nd, job = Path(sys.argv[1]), Path(sys.argv[2]) if sys.argv[2:] else None\n"
+            "with spend.paying(d, None, 0.7, 'x', job=job):\n    job and (job.parent.mkdir(parents=True), job.write_text('{}'))\n    print('in', flush=True)\n    time.sleep(60)\n")
+    used = lambda: [(round(x["used"], 2), round(x["held"], 2)) for x in spend.limits(d, 1.0)]
+    for args, after in (([], (0, 0)), ([str(receipt)], (0.7, 0))):
+        p = subprocess.Popen([sys.executable, "-c", code, str(d), *args], stdout=subprocess.PIPE, text=True, env=os.environ)
+        assert p.stdout.readline() == "in\n"
+        assert used() == [(0, 0.7)]
+        p.kill(), p.wait()
+        assert used() == [after]
+    with pytest.raises(api.BudgetError, match="to \\$1.10"):
+        api.guard(d, 1.0, 0.4, "y")
+    receipt.unlink()  # fetched, or refused after all
+    assert used() == [(0, 0)] and not spend.alive(0) and not spend.alive(-1) and spend.alive(os.getpid())
+
+
+def test_a_voice_is_logged_at_its_bill(home, monkeypatch):
+    d, asked = config.video_dir("v"), []
+
+    def call(path, body=None, raw=False, heads=None, **k):
+        if path == "/audio/speech":
+            heads.update(call.heads)
+            return b"mp3"
+        asked.append(path)
+        if len(asked) == 1:
+            raise RuntimeError("HTTP 404 /generation: not found")
+        return {"data": {"total_cost": 0.00123}}
+    monkeypatch.setattr(api, "call", call), monkeypatch.setattr(api.time, "sleep", lambda s: None)
+    call.heads = {"x-generation-id": "gen-1"}
+    api.speech(d, {"model": "m", "input": "hi"}, d / "a.mp3", 0.02, 1.0, "tts a")
+    assert asked == ["/generation?id=gen-1"] * 2 and spend.lines(d)[0][1:3] == ["tts a", 0.00123]
+    call.heads = {}
+    api.speech(d, {"model": "m", "input": "hi"}, d / "b.mp3", 0.02, 1.0, "tts b")
+    assert spend.lines(d)[1][2] == 0.02 and len(asked) == 2  # nothing to ask by: the estimate

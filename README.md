@@ -4,7 +4,7 @@
 <a href="https://github.com/robert-schmidt/ezv/actions/workflows/test.yml"><img src="https://github.com/robert-schmidt/ezv/actions/workflows/test.yml/badge.svg" alt="tests"></a>
 <img src="https://img.shields.io/badge/python-3.10%2B-blue" alt="Python 3.10+">
 <img src="https://img.shields.io/badge/MCP-server-8A2BE2" alt="MCP server">
-<img src="https://img.shields.io/badge/models-OpenRouter-orange" alt="OpenRouter">
+<img src="https://img.shields.io/badge/models-OpenRouter%20%C2%B7%20fal-orange" alt="OpenRouter and fal">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
 <a href="https://github.com/robert-schmidt/ezv/tags"><img src="https://img.shields.io/github/v/tag/robert-schmidt/ezv?label=version&color=ffb547" alt="version"></a>
 <a href="https://github.com/robert-schmidt/ezv/releases/latest"><img src="https://img.shields.io/github/v/release/robert-schmidt/ezv?label=desktop%20app&color=ffb547" alt="desktop app"></a>
@@ -15,7 +15,7 @@
 **An AI video director.** One line in, a finished video out: script (narration, dialogue, on-screen text, camera moves),
 voices, consistent characters, lip-sync, AI clips, openly licensed real footage, music, captions, the render.
 It runs as a CLI and as an MCP server, so it works from **Claude Code, GitHub Copilot, Cursor, opencode, Codex, Gemini CLI,
-Windsurf** or a plain terminal. Every model goes through [OpenRouter](https://openrouter.ai), with one key and a hard budget per video.
+Windsurf** or a plain terminal. Every model goes through your own [OpenRouter](https://openrouter.ai) or [fal](https://fal.ai) account, or both, with a hard budget per video.
 
 ```bash
 ezv make "why octopuses have three hearts" --format short --mode low
@@ -33,7 +33,7 @@ ezv make "why octopuses have three hearts" --format short --mode low
 - **Universes:** the rules, a look and a cast that many videos share. Draw the characters from words or from a photo, refine them,
   age them; then every episode has the same faces, voices and places, and knows what happened before ([more](#universes)).
 - **Real footage, legally:** Commons, Internet Archive, Creative Commons YouTube and Openverse, with licence rules enforced and credits written for you.
-- **Budget-safe:** a cost estimate before anything is paid, a hard cap per video, a cost log, and a cache, so an edit only pays for what changed.
+- **Budget-safe:** a cost estimate before anything is paid, a hard cap per video (and, when you want them, per month and per universe), a cost log, and a cache, so an edit only pays for what changed.
 
 ## Made with ezv
 
@@ -73,7 +73,7 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 
 | ezv needs | For |
 |---|---|
-| An [OpenRouter](https://openrouter.ai) account | every model: the script, voices, pictures, clips, lip-sync. You sign in once (`ezv login`), pay as you go, no subscription. Every amount ezv shows (credit, estimates, spend) is your own OpenRouter credit; ezv takes none of it. The command line is free; the desktop app needs a code after 2 videos. |
+| An [OpenRouter](https://openrouter.ai) or a [fal](https://fal.ai) account | every model: the script, voices, pictures, clips, lip-sync. One is enough; [with both](#openrouter-fal-or-both) each thing is made where it is cheaper. You pay as you go, no subscription. Every amount ezv shows (credit, estimates, spend) is your own credit there; ezv takes none of it. The command line is free; the desktop app needs a code after 2 videos. |
 | Python 3.10+ | ezv itself |
 | [ffmpeg](https://ffmpeg.org) | cutting, mixing and encoding |
 | [Node.js](https://nodejs.org) 18+ | the renderer ([Remotion](https://www.remotion.dev)) |
@@ -82,13 +82,33 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 ```bash
 uv tool install git+https://github.com/robert-schmidt/ezv      # or: pipx install git+https://github.com/robert-schmidt/ezv
 ezv login     # sign in with OpenRouter in the browser: it makes a key for ezv (stored 0600 in ~/.config/ezv), and you can cap what it may spend
-ezv init      # default mode/format/type; or paste a key by hand here instead of `ezv login`
+ezv init      # default mode/format/type; or paste a key by hand here instead of `ezv login`. For fal: ezv init --fal-key -
 ezv setup     # installs the renderer (Remotion, ~300 MB) once, in ~/.cache/ezv
 ezv doctor    # checks tools, key, credit, renderer
 ```
 
 Update with `uv tool upgrade ezv-video`. Remove with `uv tool uninstall ezv-video && rm -rf ~/.config/ezv ~/.cache/ezv`.
-`OPENROUTER_API_KEY` in the environment works instead of signing in. `ezv init --deny google/` keeps a model family out of every choice.
+`OPENROUTER_API_KEY` in the environment works instead of signing in (`FAL_KEY` too, once `ezv providers --fal on`). `ezv init --deny google/` keeps a model family out of every choice.
+
+## OpenRouter, fal or both
+
+```bash
+ezv providers                                    # which are on, what is left there, which is asked first
+ezv providers --fal off                          # each can be switched off without losing its key
+ezv providers --first cheapest --fallback on     # the defaults with both on; --first openrouter or fal asks that one first
+```
+
+- **The same models:** fal runs the ones ezv uses by default and most others it can use; one that only one of them has is made there.
+  Two are not quite the same on fal: low mode's voice (ElevenLabs Turbo in place of Flash) and sound effects (ElevenLabs' own model).
+  What is already made stays made when you switch.
+- **The cheaper one first:** ezv reads both price lists (fal's are your own account's) and asks the cheaper one for each thing.
+  In December 2026 clips on HappyWan cost half on fal ($0.05 a second in 720p, $0.10 on OpenRouter), voices a little less on OpenRouter.
+- **If one can't, the other does,** with the same model: no credit, busy, or not to be reached. Never once a job was accepted, and never
+  to get round a model that refuses a prompt.
+- **Before a video starts,** `ezv check` says what each account would pay and stops when the credit does not cover it. An ordinary fal key
+  may run models but not read its own balance: ezv then says it does not know. A key that may also read billing shows it.
+- **Privacy:** each key goes only to its own service. ezv asks fal not to store requests and to delete results after an hour; pictures and
+  photos travel inside the request and are not uploaded anywhere.
 
 ## The desktop app
 
@@ -138,6 +158,8 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
 - **Sign in with OpenRouter:** one button in Settings opens OpenRouter in your browser. You sign in there (or make an account),
   choose how much this computer may spend, and come back signed in. It is `ezv login` underneath: OpenRouter makes the key, ezv
   stores it (0600), and the app never sees it or your password. Pasting a key by hand still works.
+- **Providers and spending:** Settings connects OpenRouter, fal or both, with a switch and the credit left for each, which one is used
+  first, and whether the other steps in. Below it: this month's spending, and the most you want to spend a month, a universe and a video.
 - **Your own videos and pictures:** drop them on the new video, or pick them. Each shows as what it is (a video with its length,
   a picture, tall or wide), the shape follows the first one unless you choose another, and each becomes a scene of the video, for
   free. A video plays without its own sound, under the narration. ezv does not look inside the files, so say in the text what
@@ -154,8 +176,8 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
   platform, and for TikTok and Instagram a secret that an open-source program cannot keep.
 - **Money:** nothing is paid for before its price is shown in a question you can refuse: the script, the video, a rewrite, the
   scenes you changed. Free steps say they are free. Every video has a spending limit; a running video can be stopped, and what
-  was made is kept and never paid for twice. It is all paid from your own
-  [OpenRouter](https://openrouter.ai) credit, which the sidebar shows; the command line is free, the app after its trial needs a code.
+  was made is kept and never paid for twice. It is all paid from your own credit on
+  [OpenRouter](https://openrouter.ai) or [fal](https://fal.ai), and every question names the account that pays; the command line is free, the app after its trial needs a code.
 - **Updates:** a new version of the app is downloaded in the background from this repository's releases and installed when you
   press Restart to update, or the next time you quit. Videos being made carry on. The command line is updated on its own, in Settings.
 
@@ -298,7 +320,9 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `ezv roll [shape]` | roll the dice and show the resolved settings | free |
 | `ezv options [modes\|formats\|types\|settings\|voices\|cameras]` | what's available | free |
 | `ezv guide` | the director's guide: workflow and the plan format | free |
-| `ezv login` / `ezv init` | sign in with OpenRouter in the browser / defaults, or a key pasted by hand | free |
+| `ezv login` / `ezv init` | sign in with OpenRouter in the browser / defaults, or a key pasted by hand (`--fal-key -` for fal) | free |
+| `ezv providers [--openrouter on\|off] [--fal on\|off] [--first …] [--fallback on\|off]` | [who makes things](#openrouter-fal-or-both), and what is left there | free |
+| `ezv limits [--month $] [--universe $] [--video $]` | [what was spent this month, and at most how much may be](#costs) | free |
 | `ezv setup` / `ezv doctor` | renderer / health check | free |
 | `ezv mcp` / `ezv mcp-config [tool]` | run the MCP server / print its config for a tool | free |
 
@@ -404,7 +428,7 @@ budget and folder, which starts from all of that instead of from the dice.
   gives them a voice.
 - **Photos** need a yes: that it is you, or someone who agreed to be in your videos. They speak in one of ezv's own voices, never in a
   copy of theirs, and the description to post says the video is AI-made. The photo goes to the models that draw them, through
-  OpenRouter, and nowhere else.
+  OpenRouter or fal, and nowhere else.
 - **Once an episode with them is made, they stay as they are**, so the series holds together. A script alone locks nobody. You can
   always add someone, or make the same person older or younger: that is a new character beside them.
 - **Episodes** take exactly the people you pick, or whoever the story needs. Write the idea, let ezv invent one, or have three pitched.
@@ -441,6 +465,11 @@ first and logged to `cost.log`. Test runs while building ezv (OpenRouter prices,
 | two-host podcast short, 2 consistent characters, lip-sync | low + lipsync | 16 s | $0.61 |
 | explainer short with web research, 1 Wan 3.0 clip, 2 CC clips | medium | 29 s | $0.80 |
 
+**Limits of your own**, all in $: `ezv limits --month 30 --universe 20 --video 4` (0 takes one away; in the app, Settings). A month counts everything;
+a universe its cast and all its episodes, and can have its own (`ezv universe edit <slug> limit=50`); a video, unless it says
+otherwise, instead of $1, $4 or $15 by mode. The tightest one wins, and the message says which it was. Deleting a video does not give back
+what it cost. AI tools connected through MCP can read the month's and the universes' limits, not change them.
+
 Where the money goes: AI clips ($0.02-0.10 a second), lip-sync ($0.05-0.10 a second), web research (a few cents:
 a small model searches, at most five times; in high the writer model does). Stills ($0.01; about $0.04 in high, from a dearer model), voice (~$0.02 a short) and the writer (cents) are small.
 
@@ -450,7 +479,10 @@ a small model searches, at most five times; in high the writer model does). Stil
 
 | Key | Default | Meaning |
 |---|---|---|
-| `openrouter_api_key` | | your key (or `OPENROUTER_API_KEY`) |
+| `openrouter_api_key` / `fal_key` | | your keys (or `OPENROUTER_API_KEY`, `FAL_KEY`) |
+| `providers` | OpenRouter on, fal off | which are used; adding a fal key switches it on |
+| `use_first` / `fallback` | cheapest / true | who is asked first with both on, and whether the other steps in |
+| `limits` | `{}` | the most to spend: `month`, `universe` (each video's is `max_cost` in `settings`) |
 | `mode` / `format` / `type` | medium / short / auto | defaults for new videos |
 | `workdir` | `ezv-videos` | where videos go, relative to the current folder |
 | `language` | English | script language |
@@ -461,15 +493,17 @@ a small model searches, at most five times; in high the writer model does). Stil
 | `brand` | `{}` | `name`, `outro`, `palette` [bg, text, accent, highlight], `display`/`body` fonts, `watermark` |
 | `settings` | `{}` | your defaults for any setting |
 
-Environment: `OPENROUTER_API_KEY`, `EZV_HOME` (config folder), `EZV_CACHE` (renderer and model catalogue,
+Environment: `OPENROUTER_API_KEY`, `FAL_KEY`, `EZV_HOME` (config folder), `EZV_CACHE` (renderer and model catalogue,
 default `~/.cache/ezv`), `EZV_WORKDIR`.
 
 ## Troubleshooting
 
 | Message | Fix |
 |---|---|
-| `No OpenRouter API key` | `ezv login` (or `ezv init` to paste one, or export `OPENROUTER_API_KEY`) |
+| `No OpenRouter API key` | `ezv login` (or `ezv init` to paste one, or export `OPENROUTER_API_KEY`); or use fal instead: `ezv init --fal-key -` |
 | `HTTP 403 … Key limit exceeded` | the OpenRouter key has a spending limit of its own (set when it was made): raise or remove it on the key's page, then run the same command again (`ezv run <slug>` once the script is written). `HTTP 402` is credit, `401` a refused key (`ezv login`), `429` a busy model. Nothing made so far is lost or paid twice |
+| `HTTP 403 https://fal.run/… User is locked` | fal's way of saying the credit is used up (top up at [fal.ai/dashboard/billing](https://fal.ai/dashboard/billing)), or that the account is locked for the reason it gives |
+| `limit: … over your limit of … a month` | raise it (`ezv limits --month`, or Settings in the app) or wait for the 1st; for a universe, `ezv universe edit <slug> limit=<$>`. Then run the same command again |
 | `budget: … over max_cost` | raise `--max-cost`, pick a cheaper mode, or turn some clip scenes into stills. Nothing made so far is lost |
 | `lip-sync refused by OpenRouter` | OpenRouter reserves a worst-case amount per avatar job; with low credit (under ~$15) it refuses, and the line plays as the animated portrait. Top up, or `--talk still` |
 | `No provider … supports the requested parameter(s)` | the model doesn't take that size or aspect; ezv retries what it can, otherwise pick another `--image-model` / `--video-model` |
@@ -486,7 +520,7 @@ git clone https://github.com/robert-schmidt/ezv && cd ezv
 uv venv && uv pip install -e ".[test]" && .venv/bin/pytest     # offline tests, no network, no spend
 ```
 
-[OpenRouter](https://openrouter.ai) for every model; Python stdlib + numpy (music) + the [MCP SDK](https://github.com/modelcontextprotocol/python-sdk); ffmpeg and yt-dlp;
+[OpenRouter](https://openrouter.ai) and [fal](https://fal.ai) for every model; Python stdlib + numpy (music) + the [MCP SDK](https://github.com/modelcontextprotocol/python-sdk); ffmpeg and yt-dlp;
 [Remotion](https://www.remotion.dev) for the render (`src/ezv/remotion`). Layout and conventions: [AGENTS.md](AGENTS.md).
 
 Remotion is free for individuals and companies of up to 3 people; larger companies need a

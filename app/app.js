@@ -26,16 +26,17 @@ const NEEDS = [  // [doctor keys, name, what it is for, fix name]
 
 // the commonest failures in plain words; the CLI's own line is always shown under them
 const HINTS = [
-  [/No OpenRouter API key/, 'ezv is not signed in to OpenRouter yet. Sign in under Settings.'],
-  [/HTTP 401/, 'OpenRouter did not accept the key. Sign in again under Settings.'],
-  [/HTTP 402|balance \$/, 'OpenRouter says there is not enough credit for this. Top up, then carry on.'],
-  [/^budget|max_cost/, 'This would cost more than the spending limit. Raise the limit or pick a lower quality.'],
+  [/No OpenRouter API key/, 'ezv is not connected to OpenRouter or fal yet. Do it under Settings.'],
+  [/HTTP 401/, 'The key was not accepted. Connect again under Settings.'],
+  [/HTTP 402|^credit: |balance \$/, 'There is not enough credit for this. Top up, then carry on.'],
+  [/^limit: /, 'This would pass a spending limit you set. Raise it in Settings, or on the universe’s page if it is the universe’s own.'],
+  [/^budget|max_cost/, 'This would cost more than this video may. Raise its limit or pick a lower quality.'],
 ];
 const KINDS = { image: 'picture', video: 'moving picture', t2v: 'clip', talk: 'someone talking', footage: 'footage', card: 'card', title: 'title', stat: 'number', chart: 'chart' };
 const PAID = { images: 'pictures', clips: 'clips', lipsync: 'talking clips', voice: 'voices', sfx: 'sound effects', thumbs: 'thumbnails' };
 const plain = (err) => { const h = HINTS.find(([re]) => re.test(err || '')); return h ? `<p>${h[1]}</p>` : ''; };
 
-const S = { app: null, options: null, doctor: null, credit: null, videos: [], universes: [], view: 'new', slug: null, v: null, u: null, timer: null, draft: {}, drafts: {}, pending: null, busy: null, log: [] };
+const S = { app: null, options: null, doctor: null, videos: [], universes: [], view: 'new', slug: null, v: null, u: null, spend: null, timer: null, draft: {}, drafts: {}, pending: null, busy: null, log: [] };
 
 function toast(msg) {
   const t = $('#toast');
@@ -68,10 +69,30 @@ async function trialLine() {  // under the new video's buttons: how many free vi
   const l = await ezv.licence().catch(() => null), el = $('#trial');
   if (el && l && l.state !== 'licensed') { el.hidden = false; el.textContent = l.message; }
 }
+// Who makes things and is paid for it: the person's own account at OpenRouter, at fal, or both. ezv 0.10.0 tells them apart; before
+// it there was only OpenRouter, in words. left: $, or null when it is not known (fal shows it only to keys that may read it).
+const NAME = { openrouter: 'OpenRouter', fal: 'fal' };
+const CREDIT = { openrouter: 'credit', fal: 'falcredit' };  // where credit is added: a link of about.json
+function accounts() {
+  const d = S.doctor || {}, p = d.providers, said = d.openrouter || '';
+  if (p) return Object.keys(NAME).map((id) => ({ id, name: NAME[id], ...p[id] }));
+  return [{ id: 'openrouter', name: 'OpenRouter', on: true, key: d.key === 'set', left: +(/\$(-?[\d.]+) credit/.exec(said) || [])[1] || null, cap: null,
+    error: d.key === 'set' && !said.startsWith('ok') ? said || 'no answer' : null, why: /401/.test(said) ? 'auth' : null }];
+}
+const using = () => accounts().filter((a) => a.on && a.key);
+const purse = () => using().map((a) => a.name).join(' or ') || 'own';
+// Whose money a price is. by: the one asked first, or { openrouter: $, fal: $ } when each makes a part; not known: whoever is on
+function paidFrom(by) {
+  const on = using(), part = typeof by === 'string' ? { [by]: 1 } : by || {}, of = on.filter((a) => part[a.id] >= 0.0005);
+  const has = (a) => `${a.name} credit${a.left == null ? '' : ` (${money(a.left)} left)`}`;
+  if (!on.length) return '';
+  return of.length > 1 ? `${of.map((a, i) => `${i ? about(part[a.id]) : cap(about(part[a.id]))} from your ${has(a)}`).join(', ')}.`
+    : `It is paid from your ${(of.length ? of : on).map(has).join(' or ')}.`;
+}
 // Nothing is paid for before its price is said, in a dialog that can be refused. Free things (usd 0) are not asked about.
-async function pay(usd, verb, more = '') {
+async function pay(usd, verb, more = '', by) {
   if (usd === 0) return true;
-  return ezv.confirm(`${verb} for ${about(usd)}?`, `It is paid from your OpenRouter credit${S.credit ? `, which has $${S.credit} left` : ''}. ${more}`.trim(), verb);
+  return ezv.confirm(`${verb} for ${about(usd)}?`, `${paidFrom(by)} ${more}`.trim(), verb);
 }
 // changing a written video, undo and posting arrived in ezv 0.3.0: an older command line is offered its update instead
 const cli = (...want) => {  // is the command line at least this version?
@@ -80,14 +101,14 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
-const NEEDS_CLI = [0, 9, 0];  // the command line this version of the app was made for; an older one still works, with less
+const NEEDS_CLI = [0, 10, 0];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {
   if (!S.app.cli) return ['The ezv command line is not installed.'];
   if (!S.doctor) return ['The ezv command line did not answer.'];
   const out = NEEDS.filter(([keys, , , fix]) => fix !== 'yt-dlp' && keys.some((k) => S.doctor[k] !== 'ok')).map(([, name]) => `${name} is missing.`);
-  if (S.doctor.key !== 'set') out.push('ezv is not signed in to OpenRouter yet.');
+  if (!using().length) out.push(accounts().some((a) => a.key) ? 'OpenRouter and fal are both off: one of them has to make things.' : S.doctor.providers ? 'ezv is not connected to OpenRouter or fal yet.' : 'ezv is not signed in to OpenRouter yet.');
   return out;
 }
 
@@ -97,17 +118,19 @@ async function reload() {
   S.options = S.doctor = null;
   if (S.app.cli) {
     [S.options, S.doctor] = await Promise.all([ezv.tool('ezv_options').catch(() => null), ezv.tool('ezv_doctor').catch(() => null)]);
+    S.spend = cli(0, 10) ? await ezv.tool('ezv_limits').catch(() => null) : null;
     await refreshList();
   }
   credit();
   update(S.app.update);
 }
 
-// the money is the person's own balance on OpenRouter: say where it is wherever an amount is shown
+// the money is the person's own balance: say where it is wherever an amount is shown
 function credit() {
-  S.credit = (/\$(-?[\d.]+) credit/.exec(S.doctor?.openrouter || '') || [])[1] || null;
-  $('#credit').hidden = !S.credit;
-  $('#credit').textContent = `$${S.credit} credit on OpenRouter`;
+  const on = using().filter((a) => a.left != null), b = $('#credit');
+  b.hidden = !on.length;
+  b.textContent = on.length === 1 ? `${money(on[0].left)} credit on ${on[0].name}` : on.map((a) => `${money(a.left)} ${a.name}`).join(', ');
+  b.title = `What is left on ${on.map((a) => a.name).join(' and ')}. ezv pays the models from it. ${on.length === 1 ? `Opens ${on[0].name}, where you add credit.` : 'Opens Settings.'}`;
 }
 
 const balance = () => ezv.tool('ezv_doctor').then((d) => { S.doctor = d; credit(); }).catch(() => {});
@@ -219,7 +242,7 @@ function ideaForm(u) {
       </div>
       <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
         Making the whole video goes straight through, up to the spending limit.
-        The models are paid from your own OpenRouter credit.</p>
+        The models are paid from your ${purse() === 'own' ? 'own' : `own ${purse()}`} credit.</p>
       <p class="hint" id="trial" hidden></p>
     </form>
     ${u ? '' : '<p class="ideas" id="ideas"></p>'}`;
@@ -314,6 +337,7 @@ async function shape() {
     f.max_cost.placeholder = Number(r.settings.max_cost).toFixed(2);
     S.draft.script_usd = r.script_usd;
     S.draft.read_usd = r.read_usd;
+    S.draft.by = r.script_by;
     $('#scriptcost').textContent = f.ask?.checked ? `Reading it first costs ${about(r.read_usd)}; the script, written after you answer, ${about(r.script_usd)}.` : `The script costs ${about(r.script_usd)}.`;
   }
 }
@@ -329,9 +353,9 @@ async function start(kind) {
   let slug = start_;
   for (let n = 2; [...S.videos, ...S.universes].some((v) => v.slug === slug); n++) slug = `${start_}-${n}`;  // the same idea twice is two videos
   const limit = money(f.max_cost.value || f.max_cost.placeholder), ask = !!f.ask?.checked && !surprise;
-  if (ask ? !(await pay(S.draft.read_usd, 'Read it first', 'ezv reads your words and files and asks about what is unclear. Nothing else is spent before you answer, and the next step says its price.'))
-    : kind === 'make' ? !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your OpenRouter credit without asking again. To see the script and the price first, write the script instead.`, 'Make it'))
-    : !(await pay(S.draft.script_usd, surprise ? 'Write a surprise' : 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))) return;
+  if (ask ? !(await pay(S.draft.read_usd, 'Read it first', 'ezv reads your words and files and asks about what is unclear. Nothing else is spent before you answer, and the next step says its price.', S.draft.by))
+    : kind === 'make' ? !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your ${purse()} credit without asking again. To see the script and the price first, write the script instead.`, 'Make it'))
+    : !(await pay(S.draft.script_usd, surprise ? 'Write a surprise' : 'Write the script', 'You read it, and see the price of the video, before anything else is spent.', S.draft.by))) return;
   S.busy = true;
   try {
     const files = S.draft.files.map((x) => x.path);
@@ -376,7 +400,7 @@ async function refreshVideo(full) {
     if (st.blocked && !st.running && S.fixShown !== `${slug}|${st.started}`) fixit();
     else if (!st.running && S.again === slug) S.again = null;  // it carried on without stopping again
     if (v.has && !st.running) estimate();
-    if (was) { refreshList(); if (!st.running) { balance(); setTimeout(balance, 45000); } }  // OpenRouter books a job's cost some seconds late
+    if (was) { refreshList(); if (!st.running) { balance(); setTimeout(balance, 45000); } }  // a provider books a job's cost some seconds late
   } else renderProgress();
   clearTimeout(S.timer);
   if (st.running) S.timer = setTimeout(refreshVideo, 2500);
@@ -390,7 +414,7 @@ function renderVideo() {
       ${plan?.universe ? crumb(plan.universe, st.slug) : ''}
       <h1>${esc(plan?.title || short(idea) || st.slug)}</h1>
       <p class="tags">${[plan?.type, set.format, set.aspect, set.mode && `${set.mode} quality`].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join('')}
-        <span class="spent" id="spent" title="Paid from your OpenRouter credit"></span></p>
+        <span class="spent" id="spent" title="Paid from your ${esc(purse())} credit"></span></p>
     </header>
     ${idea ? `<p class="said${idea.length > 420 || idea.split('\n').length > 6 ? ' clamp' : ''}" id="said">${esc(idea)}</p>` : ''}
     ${idea.length > 420 || idea.split('\n').length > 6 ? '<p class="row more"><button class="quiet" data-act="said">Show all of it</button></p>' : ''}
@@ -435,40 +459,41 @@ function renderVideo() {
   main.scrollTop = main.scrollHeight;
 }
 
-// ---- a job stopped by something only the person can fix on OpenRouter's side (a key's limit, credit, the key, a busy model, no
-// connection): what to do, where, and a way to carry on once it is done. Everything made is kept; carrying on makes only the rest.
+// ---- a job stopped by something only the person can fix (on a provider's side: a key's limit, credit, the key, a busy model, no
+// connection; or their own limit for the month or the universe): what to do, where, and a way to carry on once it is done. Everything made is kept; carrying on makes only the rest.
 const coded = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');  // the CLI's words, with its commands as code
 const paused = (b) => `<p><b>Paused: ${esc(b.title)}.</b> ${coded(b.fix)}</p>`;
 function fixit() {
-  const { st, has } = S.v, b = st.blocked, again = S.again === S.slug;
+  const { st, has, plan } = S.v, b = st.blocked, again = S.again === S.slug, who = b.who === null ? 'ezv' : NAME[b.who] || 'OpenRouter', site = /fal\.ai/.test(b.url || '') ? 'fal' : 'OpenRouter';
   S.fixShown = `${S.slug}|${st.started}`;
   S.again = null;
   const box = $('#fixit');
   box.innerHTML = `<h2 id="fixit-h">${esc(b.title)}</h2>
-    ${again ? '<p class="still">You carried on, and OpenRouter still says no.</p>' : ''}
+    ${again ? `<p class="still">You carried on, and ${who} still says no.</p>` : ''}
     <p>${coded(b.fix)}</p>
-    ${b.url ? '<p><button data-act="openFix">Open it on OpenRouter</button></p>' : b.why === 'auth' ? '<p><button data-view="settings">Open Settings</button></p>' : ''}
+    ${b.url || ['auth', 'month', 'universe'].includes(b.why) ? `<p class="row">${b.url ? `<button data-act="openFix">Open it on ${site}</button>` : ''}${
+      b.why === 'universe' ? `<button data-universe="${esc(plan?.universe?.slug || '')}">Open the universe</button>` : ['auth', 'month'].includes(b.why) ? '<button data-view="settings">Open Settings</button>' : ''}</p>` : ''}
     <p class="from">Nothing made so far is lost${st.spent_usd >= 0.005 ? `: the ${money(st.spent_usd)} spent on this video is in its folder` : ''}.
       Carrying on makes only what is missing${has ? '' : ' (the script first)'}, so nothing is paid for twice.</p>
     <p class="still" id="fixnote" hidden></p>
     <p class="row"><button class="primary" data-act="resume">It is fixed: carry on</button><button class="quiet" data-act="later">Not now</button></p>
-    <details><summary>What OpenRouter said</summary><pre>${esc(st.error)}</pre></details>`;
+    <details><summary>What ${who} said</summary><pre>${esc(st.error)}</pre></details>`;
   if (!box.open) box.showModal();
 }
 async function resume() {
   const { st, has, plan } = S.v, b = st.blocked || {}, note = (t) => { const n = $('#fixnote'); if (n) { n.hidden = false; n.textContent = t; } else toast(t); };
   let yes;
-  if (has) {  // the price of the rest, from the CLI's own check, which also says when OpenRouter still has too little credit
+  if (has) {  // the price of the rest, from the CLI's own check, which also says when there is still too little credit
     const c = await tool('ezv_check', { slug: S.slug });
     const trouble = c.report.split('\n').filter((l) => l.trim().startsWith('✗')).map((l) => l.trim().slice(1).trim());
     const limit = c.report.split('\n').find((l) => /key's own spending limit has \$0\.00 left/.test(l));  // OpenRouter still shows the key's limit used up
     if (limit) return note(`Not yet: ${limit.trim().replace(/^!\s*/, '')}`);
     if (st.job !== 'revise' && !c.ok) return note(`Not yet: ${trouble.join(' ') || 'the check did not pass.'}`);
     yes = await pay(st.job === 'revise' ? c.revise_usd : c.left?.total, 'Carry on', st.job === 'revise' ? 'The change is written again; nothing else is made yet.'
-      : `What is already made is not paid for again.${c.budget ? ` It cannot go over the ${money(c.budget)} you allowed for this video.` : ''}`);
+      : `What is already made is not paid for again.${c.budget ? ` It cannot go over the ${money(c.budget)} you allowed for this video.` : ''}`, st.job === 'revise' ? c.revise_by : c.paid_by);
   } else if (b.through) {
     const limit = money(plan?.settings?.max_cost);
-    yes = await ezv.confirm(`Carry on and make the whole video for up to ${limit}?`, `The script is written and the video made in one go, and it can spend up to ${limit} of your OpenRouter credit without asking again.`, 'Carry on');
+    yes = await ezv.confirm(`Carry on and make the whole video for up to ${limit}?`, `The script is written and the video made in one go, and it can spend up to ${limit} of your ${purse()} credit without asking again.`, 'Carry on');
   } else yes = await pay(undefined, 'Carry on', 'The script is written; you read it, and see the price of the video, before anything else is spent.');
   if (!yes) return;
   if ($('#fixit').open) $('#fixit').close();
@@ -502,7 +527,7 @@ async function answerQuestions(f) {
   if (f.more.value.trim()) answers.more = f.more.value.trim();
   const limit = money(S.v.plan?.settings?.max_cost);
   if (q.then === 'script' ? !(await pay(q.script_usd, 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))
-    : !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your OpenRouter credit without asking again.`, 'Make it'))) return;
+    : !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your ${purse()} credit without asking again.`, 'Make it'))) return;
   await tool('ezv_answer', { slug: S.slug, answers, wait_seconds: 0 });
   refreshVideo(true);
 }
@@ -550,7 +575,8 @@ async function estimate() {
     ${v.left === undefined ? '' : v.left === 0 ? '<p class="price"><b>Free</b> to make: everything it needs is already made, only the edit runs again</p>'
       : `<p class="price"><b>${esc(cap(about(v.left)))}</b> to make ${v.video ? 'the changes' : made ? 'the rest' : 'it'}</p>
       <p class="from">${kinds ? `${esc(cap(kinds))}. ` : ''}${made ? 'What is already made is not paid for again. ' : ''}${budget ? `${c.spent >= 0.005 ? `${money(c.spent)} spent so far of` : 'You allowed'} ${money(budget)} for this video. ` : ''}
-        Paid from your OpenRouter credit${S.credit ? `, which has $${esc(S.credit)} left` : ''}. <button class="quiet" data-link="credit">Add credit</button></p>`}
+        ${esc(paidFrom(c.paid_by))} ${using().map((a, _, all) => `<button class="quiet" data-link="${CREDIT[a.id]}">Add credit${all.length > 1 ? ` on ${a.name}` : ''}</button>`).join('')}</p>
+      ${c.limits?.length ? `<p class="from">${c.limits.map((x) => `${x.kind === 'universe' ? esc(x.name) : 'This month'}: ${money(x.used)} of ${money(x.cap)} spent`).join('. ')}.</p>` : ''}`}
     ${said('✗') ? `<ul class="trouble">${said('✗')}</ul>` : ''}${said('!') ? `<ul class="notes">${said('!')}</ul>` : ''}
     <form id="budget" class="row"><label>Spend at most, $<input name="max" type="number" min="0.05" step="0.05" value="${esc(budget ?? '')}"></label><button>Set</button></form>
     <p class="row"><button class="primary" data-act="run" ${c.ok ? '' : 'disabled'}>${v.video ? 'Make the changes' : c.spent >= 0.05 && made ? 'Carry on' : 'Make the video'}</button><button class="quiet" data-act="check">Check again</button></p>
@@ -648,12 +674,11 @@ function renderSettings() {
   const a = S.app, d = S.doctor || {}, o = S.options;
   const row = (ok, name, note, fix, link) => `<li class="${ok ? 'ok' : 'miss'}"><b>${esc(name)}</b><span>${esc(note)}</span>${
     !ok && a.fixes[fix] ? `<button data-fix="${fix}" title="Runs: ${esc(a.fixes[fix])}">Install</button>` : !ok && link ? `<button class="quiet" data-link="${link}">How to install</button>` : ''}</li>`;
-  const paid = /^ok, /.test(d.openrouter || ''), refused = /401/.test(d.openrouter || '');
-  const openrouter = `<li class="${paid ? 'ok' : 'miss'}"><b>OpenRouter</b><span>${
-    paid ? `pays for every model: ${esc(d.openrouter.slice(4))}`
-    : refused ? 'does not accept the key this computer holds' : d.key === 'set' ? 'signed in; the credit could not be read just now'
-    : 'the account every model is paid from: pay as you go, no subscription'}</span>${
-    paid ? '<button class="quiet" data-link="credit">Add credit</button>' : `<button data-act="login"${S.signin ? ' disabled' : ''}>Sign in</button>`}</li>`;
+  const on = using(), pays = on.filter((x) => !x.error), known = pays.filter((x) => x.left != null);
+  const account = `<li class="${pays.length ? 'ok' : 'miss'}"><b>${(on.length ? on : accounts()).map((x) => x.name).join(on.length ? ' and ' : ' or ')}</b><span>${
+    pays.length ? `${pays.length > 1 ? 'pay' : 'pays'} for every model${known.length ? `: ${known.map((x) => `${money(x.left)} left${known.length > 1 ? ` on ${x.name}` : ''}`).join(', ')}` : ''}`
+    : on.length ? on.map((x) => (x.why === 'auth' ? 'does not accept the key this computer holds' : 'connected; the credit could not be read just now')).join('; ')
+    : 'the account every model is paid from: pay as you go, no subscription'}</span>${pays.length ? '' : `<button data-act="login"${S.signin ? ' disabled' : ''}>Sign in</button>`}</li>`;
   const select = (name, items) => `<label>${cap(name === 'type' ? 'kind' : name === 'format' ? 'shape' : 'quality')}<select name="${name}">${Object.keys(items).map((k) =>
     `<option value="${esc(k)}"${k === o.defaults[name] ? ' selected' : ''}>${esc(cap(k))}</option>`).join('')}</select></label>`;
   main.innerHTML = `<div class="sheet-view">
@@ -663,27 +688,59 @@ function renderSettings() {
         <li class="${a.cli ? 'ok' : 'miss'}"><b>ezv command line</b><span>${a.cli ? `version ${esc(a.version || '?')}${cli(...NEEDS_CLI) ? '' : `, older than this app expects (${NEEDS_CLI.join('.')}): update it`}, at ${esc(a.cli)}` : 'does the work; this window is its face'}</span>${
           a.fixes.cli ? `<button data-fix="cli" class="${a.cli && cli(...NEEDS_CLI) ? 'quiet' : ''}" title="Runs: ${esc(a.fixes.cli)}">${a.cli ? 'Update' : 'Install'}</button>`
           : a.fixes.uv ? `<button data-fix="uv" title="Runs: ${esc(a.fixes.uv)}">Install uv first</button>` : ''}</li>
-        ${a.cli ? openrouter + NEEDS.map(([keys, name, note, fix]) => row(keys.every((k) => d[k] === 'ok'), name, note, fix, fix === 'renderer' ? '' : fix === 'node' || !a.mac ? fix : 'brew')).join('') : ''}
+        ${a.cli ? account + NEEDS.map(([keys, name, note, fix]) => row(keys.every((k) => d[k] === 'ok'), name, note, fix, fix === 'renderer' ? '' : fix === 'node' || !a.mac ? fix : 'brew')).join('') : ''}
       </ul>
       <pre id="fixlog" hidden></pre>
     </section>
-    ${a.cli ? `<section><h2>Your OpenRouter account</h2>
-      <p>${d.key !== 'set' ? 'ezv pays every model from your own OpenRouter credit. Sign in, or make an account, in your browser: you choose there how much this computer may spend, and ezv never sees your password.'
-        : paid ? 'This computer is signed in and OpenRouter accepts its key.'
-        : refused ? '<b class="warn">This computer holds a key that OpenRouter does not accept.</b> Sign in again.' : 'This computer is signed in. The credit could not be read just now.'}
-        The key OpenRouter makes is stored on this computer by ezv and sent only to openrouter.ai.</p>
-      <p class="row" id="signin">${S.signin ? '<span class="live">Waiting for you in the browser</span><button data-act="cancelLogin">Cancel</button>'
-        : `<button class="${d.key === 'set' ? '' : 'primary'}" data-act="login">${d.key === 'set' ? 'Sign in again' : 'Sign in with OpenRouter'}</button>${paid ? '<button class="quiet" data-link="credit">Add credit</button>' : ''}`}</p>
-      <details${S.keyOpen ? ' open' : ''}><summary>Paste a key instead</summary>
-        <form id="key" class="row"><input name="key" type="password" autocomplete="off" placeholder="${d.key === 'set' ? 'Paste a new key to replace it' : 'Paste your key'}" aria-label="OpenRouter key">
-          <button>Save</button><button type="button" class="quiet" data-link="keys">Make a key by hand</button></form></details>
-    </section>` : ''}
+    ${a.cli ? '<section id="providers"></section><section id="spending" hidden></section>' : ''}
     ${o ? `<section><h2>New videos start as</h2><form id="defaults" class="shape">${select('type', o.types)}${select('format', o.formats)}${select('mode', o.modes)}</form></section>` : ''}
     <section><h2>Where videos are kept</h2>
       <p class="path">${esc(a.workdir)}</p>
       <p class="row"><button data-act="folder">Change</button><button class="quiet" data-act="videos">Open</button></p>
     </section>
   </div>`;
+  renderProviders();
+  spending();
+}
+
+// the accounts that make things and are paid for it: a switch, what is left and a way to connect for each; with both on, who is asked first
+function renderProviders() {
+  const box = $('#providers'), d = S.doctor || {}, two = !!d.providers, all = accounts(), on = using();
+  if (!box) return;
+  const state = (x) => (!x.key ? 'not connected' : !x.on ? 'off' : x.why === 'auth' ? '<b class="warn">does not accept the key this computer holds</b>' : x.error ? `could not be read just now: ${esc(x.error)}`
+    : x.left != null ? `<b>${money(x.left)}</b> left${x.cap != null ? `; this key may spend ${money(x.cap)} more` : ''}` : 'connected. Its credit shows here only with a key that may read billing');
+  const paste = (id, x, link) => `<details${S.keyOpen === id ? ' open' : ''}><summary>${x.key ? 'Paste another key' : id === 'key' ? 'Paste a key instead' : 'Paste your key'}</summary>
+      <form id="${id}" class="row"><input name="key" type="password" autocomplete="off" placeholder="${x.key ? 'Paste a new key to replace it' : 'Paste your key'}" aria-label="${x.name} key" required><button>Save</button>
+        <button type="button" class="quiet" data-link="${link}">Make a key</button></form></details>`;
+  const card = (x) => `<li class="${x.on && x.key && !x.error ? 'ok' : ''}">
+      ${two ? `<label class="tick"><input type="checkbox" role="switch" name="${x.id}" form="routing"${x.on && x.key ? ' checked' : ''}${x.key ? '' : ' disabled'}> <b>${x.name}</b></label>` : `<b>${x.name}</b>`}
+      <span>${state(x)}</span>${x.key ? `<button class="quiet" data-link="${CREDIT[x.id]}">Add credit</button>` : '<i></i>'}
+      <div>${x.id === 'fal' ? paste('falkey', x, 'falkeys') : `<p class="row" id="signin">${S.signin ? '<span class="live">Waiting for you in the browser</span><button data-act="cancelLogin">Cancel</button>'
+        : `<button class="${on.length ? 'quiet' : 'primary'}" data-act="login">${x.key ? 'Sign in again' : 'Sign in with OpenRouter'}</button>`}</p>${paste('key', x, 'keys')}`}</div></li>`;
+  const first = (v, label) => `<label class="opt"><input type="radio" name="first" value="${v}" form="routing"${d.providers.use_first === v ? ' checked' : ''}> <span>${label}</span></label>`;
+  box.innerHTML = `<h2>Providers</h2>
+    <p>${two ? 'OpenRouter and fal run the models, and you pay them directly, from your own credit there. Use either one, or both.' : 'OpenRouter runs the models, and you pay it directly, from your own credit there.'}
+      A key is stored on this computer and sent only to the one it belongs to.</p>
+    <ul class="providers">${all.map(card).join('')}</ul>
+    ${two ? `<form id="routing"></form>${on.length > 1 ? `<fieldset class="choice"><legend>Use first</legend>${first('cheapest', 'The cheaper one, for each thing')}${first('openrouter', 'OpenRouter')}${first('fal', 'fal')}</fieldset>
+      <label class="tick"><input type="checkbox" name="fallback" form="routing"${d.providers.fallback ? ' checked' : ''}> <span>If one can’t, use the other: when it has no credit, is busy or cannot be reached, the other makes it with the same model, at its own price</span></label>` : ''}` : ''}`;
+}
+
+// what was spent this month and what may be spent at most. The limits are the person's: ezv's tools for AI programs can only read them
+async function spending() {
+  const s = S.spend = cli(0, 10) ? await ezv.tool('ezv_limits').catch(() => null) : null, box = $('#spending');
+  if (!s || !box) return;
+  const top = s.limits.month, month = new Date(`${s.month}-15`).toLocaleString('en', { month: 'long' }), by = Object.entries(s.by).filter(([, usd]) => usd >= 0.005);
+  const field = (k, label, none) => `<label>${label}, $<input name="${k}" type="number" min="0" step="any" value="${esc(s.limits[k] || '')}" placeholder="${none}"></label>`;
+  box.hidden = false;
+  box.innerHTML = `<h2>Spending</h2>
+    <p class="month"><span>${month}</span> <b>${money(s.spent)}</b> <span>${top ? `of ${money(top)}` : 'spent'}</span></p>
+    ${top ? `<progress max="${top}" value="${Math.min(top, s.spent)}" aria-label="Spent of this month’s limit"></progress>` : ''}
+    <p class="from">${by.length > 1 ? `${by.map(([k, usd]) => `${NAME[k] || esc(k)} ${money(usd)}`).join(', ')}. ` : ''}${s.being_made >= 0.005 ? `About ${money(s.being_made)} more is being made now. ` : ''}Deleted videos stay counted.</p>
+    <form id="limits"><p>Spend at most</p><div class="shape">${field('month', 'A month', 'no limit')}${field('universe', 'A universe', 'no limit')}${field('video', 'A video', 'by quality')}</div>
+      <p class="row"><button>Save</button></p></form>
+    <p class="hint">ezv stops before it would pass a limit, and says which one. A universe counts its cast and all its episodes, and can have a limit of its own on its page. By quality, a video may cost $1, $4 or $15.
+      AI programs that use ezv for you can see the limits for the month and for universes, not raise them.</p>`;
 }
 
 async function fix(name) {
@@ -710,7 +767,7 @@ function renderAbout() {
     <div class="mark big" aria-label="ezv">ezv<i></i></div>
     <p class="lead">One line in, a finished video out: script, voices, pictures, clips, music, captions and the edit.</p>
     <p>This window is a face for the ezv command line, which does all the work and is updated on its own, in Settings.
-      There is no ezv account. Your key and your videos stay on this computer; paid work goes to OpenRouter with your own key.</p>
+      There is no ezv account. Your keys and your videos stay on this computer; paid work goes to OpenRouter or fal, whichever you use, with your own key.</p>
     <p class="row"><button class="primary" data-link="repo">Source on GitHub</button><button data-link="issues">Report a problem</button><button class="quiet" data-link="licence">MIT licence</button></p>
     <h2>Trial</h2>
     <p id="licence-state">Checking the trial…</p>
@@ -720,9 +777,9 @@ function renderAbout() {
       server for this computer, so reinstalling the app does not start it again; the check sends a scrambled identifier of this computer,
       nothing else.</p>
     <h2>Built on</h2>
-    <p>Every model is called through OpenRouter and paid from your credit there. Remotion and ffmpeg do the edit,
+    <p>Every model is called through OpenRouter or fal and paid from your credit there. Remotion and ffmpeg do the edit,
       yt-dlp fetches openly licensed footage, uv installs the command line, Electron draws this window.</p>
-    <p class="row">${[['openrouter', 'OpenRouter'], ['remotion', 'Remotion'], ['ffmpeg', 'ffmpeg'], ['yt-dlp', 'yt-dlp'], ['uv', 'uv'], ['electron', 'Electron']]
+    <p class="row">${[['openrouter', 'OpenRouter'], ['fal', 'fal'], ['remotion', 'Remotion'], ['ffmpeg', 'ffmpeg'], ['yt-dlp', 'yt-dlp'], ['uv', 'uv'], ['electron', 'Electron']]
       .map(([k, name]) => `<button class="quiet" data-link="${k}">${name}</button>`).join('')}</p>
     <p class="versions">App ${esc(a.app)}${a.version ? `, ezv ${esc(a.version)}` : ''}. Made by Robert Schmidt.</p>
     <p class="row versions" id="updates">${updateLine()}</p>
@@ -747,7 +804,7 @@ const ACTS = {
   },
   run: async () => {
     const { left, video, check } = S.v, verb = video ? 'Make the changes' : 'Make the video';
-    if (!(await pay(left, verb, check?.budget ? `It cannot go over the ${money(check.budget)} you allowed for this video.` : ''))) return;
+    if (!(await pay(left, verb, check?.budget ? `It cannot go over the ${money(check.budget)} you allowed for this video.` : '', check?.paid_by))) return;
     await tool('ezv_run', { slug: S.slug, wait_seconds: 0 });
     refreshVideo();
   },
@@ -775,7 +832,8 @@ const ACTS = {
   resume: () => resume(),
   fixit: () => fixit(),
   later: () => $('#fixit').close(),
-  openFix: () => ezv.open('openrouter', S.v.st.blocked.url),
+  openFix: () => ezv.open('fix', S.v.st.blocked.url),
+  credit: () => { const on = using().filter((a) => a.left != null); if (on.length === 1) ezv.open('link', CREDIT[on[0].id]); else show('settings'); },
   trash: async () => { if (await ezv.trash(S.slug, S.v?.plan?.title)) { await refreshList(); show('new'); } },
   folder: async () => { if (await ezv.chooseFolder()) { await reload(); renderSettings(); } },
   update: () => ezv.update('install'),
@@ -817,7 +875,7 @@ document.addEventListener('submit', async (e) => {
     refreshVideo(true);
   } else if (f.id === 'revise') {
     const change = f.change.value.trim();
-    if (!change || !(await pay(S.v.check?.revise_usd, 'Rewrite the script', 'Nothing else is made yet: you see what changed, and what making it again costs, first.'))) return;
+    if (!change || !(await pay(S.v.check?.revise_usd, 'Rewrite the script', 'Nothing else is made yet: you see what changed, and what making it again costs, first.', S.v.check?.revise_by))) return;
     await tool('ezv_revise', { slug: S.slug, change, wait_seconds: 0 });
     refreshVideo();
   } else if (f.id === 'edit') saveScenes(f).catch(() => {});
@@ -835,14 +893,20 @@ document.addEventListener('submit', async (e) => {
     if (S.view === 'about') renderAbout();
     if (S.view === 'new') $('#trial').hidden = true;
   }
-  else if (f.id === 'key') {
-    const r = await ezv.setKey(f.key.value);
+  else if (f.id === 'key' || f.id === 'falkey') {
+    const r = await ezv.setKey(f.key.value, f.id === 'falkey' ? 'fal' : 'openrouter');
     f.key.value = '';
     if (!r.ok) return toast(r.error);
-    S.keyOpen = true;
     await reload();
+    S.keyOpen = using().some((a) => a.error && a.id === (f.id === 'falkey' ? 'fal' : 'openrouter')) ? f.id : '';  // open for another try
     renderSettings();
     toast('Key saved.');
+  } else if (f.id === 'limits') {
+    const r = await ezv.limits(Object.fromEntries(['month', 'universe', 'video'].map((k) => [k, f[k].value || '0'])));
+    if (!r.ok) return toast(r.error);
+    S.options = await ezv.tool('ezv_options').catch(() => S.options);  // a new video's own limit starts from the one for each video
+    await spending();
+    toast('Saved. ezv stops before it would pass a limit.');
   }
 });
 
@@ -853,6 +917,14 @@ document.addEventListener('change', async (e) => {
   if (e.target.name === 'ask' && f?.id === 'idea') localStorage.setItem('ask', e.target.checked ? '1' : '0');
   if (f?.id === 'idea' && e.target.name === 'format') { S.draft.shaped = true; S.draft.suited = ''; }  // their choice now, not the material's
   if (f?.id === 'idea') shape();
+  if (f?.id === 'routing') {  // a switch, who is asked first, or the fallback: written back through the CLI, then read again
+    const { name, value, checked, type } = e.target;
+    [...f.elements].forEach((x) => { x.disabled = true; });
+    const r = await ezv.providers({ [name]: type === 'checkbox' ? (checked ? 'on' : 'off') : value });
+    if (!r.ok) toast(r.error);
+    await balance();
+    if (S.view === 'settings') { renderProviders(); document.querySelector(`#providers [name=${name}]${type === 'radio' ? ':checked' : ''}`)?.focus(); }
+  }
   if (f?.id === 'defaults') {
     const r = await ezv.defaults({ mode: f.mode.value, format: f.format.value, type: f.type.value });
     if (!r.ok) return toast(r.error);

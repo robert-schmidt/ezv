@@ -11,10 +11,10 @@ import shutil
 import time
 from pathlib import Path
 
-from . import api, config, dice, engine, presets
+from . import api, config, dice, engine, presets, spend
 
 STORIES = {"alone": "every episode stands on its own", "continues": "each episode carries on from the ones before it"}
-FIELDS = ("name", "rules", "look", "story", "type", "format", "mode", "voice", "budget")  # what `edit` may change, with any setting of its episodes
+FIELDS = ("name", "rules", "look", "story", "type", "format", "mode", "voice", "budget", "limit")  # what `edit` may change, with any setting of its episodes
 OWN = ("name", "role", "voice", "delivery")  # what may be changed about a character without drawing it again
 FRAMING = "From the waist up, facing the camera, neutral expression, both hands empty, even soft light, plain mid-grey background."
 CASTING = ("This is the reference portrait of {name}, a character of a series{asked}. Every later picture of them is drawn from it and from your words. Return ONLY JSON: "
@@ -90,6 +90,8 @@ def checked(u):
         raise SystemExit("a universe needs a name and a look")
     if not float(u["budget"]) > 0:
         raise SystemExit("the budget must be more than 0")
+    if not 0 <= float(u.get("limit") or 0) < 1e6:
+        raise SystemExit("the limit: an amount in $ for its cast and its episodes together, or 0 for none of its own")
     settings(u)  # the mode and the format
 
 
@@ -102,7 +104,7 @@ def edit(slug, changes) -> dict:
         for k, v in changes.items():
             try:
                 if k in FIELDS:
-                    u[k] = float(v) if k == "budget" else str(v).strip()
+                    u[k] = float(v or 0) if k in ("budget", "limit") else str(v).strip()
                 elif v in ("", None):  # back to what the mode and the format say
                     u["settings"].pop(k, None)
                 else:
@@ -436,7 +438,12 @@ def view(slug) -> dict:
     for c, x in u["characters"].items():
         x["locked"] = lock.get(c)
         x["episodes"] = sum(c in (p.get("characters") or {}) for _, p in eps)
-    return u | {"folder": str(folder(slug)), "episodes": [d.name for d, _ in eps], "spent_usd": round(api.spent(folder(slug)), 4), "usd": {"draw": draw_usd(u), "pitch": pitch_usd(u)}}
+    with spend.locked():
+        total = sum(r[1] for r in spend.record([folder(slug), *(d for d, _ in eps)]) if r[3] == spend.name_of(u))  # episodes that were deleted too
+    return u | {"folder": str(folder(slug)), "episodes": [d.name for d, _ in eps], "spent_usd": round(api.spent(folder(slug)), 4), "total_usd": round(total, 4),
+                "limit": u.get("limit") or (config.load().get("limits") or {}).get("universe"), "own_limit": u.get("limit") or None,
+                "usd": {"draw": draw_usd(u), "pitch": pitch_usd(u)},
+                "by": {"draw": api.first("image", settings(u)["image_model"]), "pitch": api.first("text", settings(u)["llm"])}}
 
 
 def every() -> list:
