@@ -28,6 +28,9 @@ characters, AI clips, openly licensed footage, music, captions and the render. U
    (`ezv_check`), fix what is weak with `ezv_plan`, then `ezv_run`. Writing the plan yourself: `ezv_guide` first, then
    `ezv_new` + `ezv_plan`: `logic` and `beats` before any scene, recurring locations in `places`, and the guide's editor's
    read before you run.
+   **A series** (the same people, look and rules in several videos): `ezv_universe(name=…, rules=…)`, then `ezv_character` for each of
+   them (about a cent; from a photo only after the user says it is them or someone who agreed), `ezv_recast` for voice and name,
+   `ezv_pitch` for ideas, and `ezv_script(universe=…, cast=[…])` for each episode; with no idea ezv invents one.
 4. **Review before spending on clips.** `ezv_run(stages=["voice","images"])`, look at `out/stills.jpg`, then the rest.
 5. **Follow** with `ezv_status(slug, wait_seconds=…)`; jobs run in the background. Report the video path, length, spend and
    anything the log flagged (`!` lines). `ezv_stop(slug)` ends a job if the user changes their mind; what was made stays cached.

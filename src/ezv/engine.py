@@ -491,7 +491,7 @@ def estimate(plan, d=None) -> dict:
     least = min([x for x in (vm.get("supported_durations") or [5]) if x > 0] or [5])
     pic = {f.name for s in sc if s.get("show") in DRAWN and not s.get("file") and not s.get("photo") and need(f := img_path(root, plan, s))}
     sets = [p for p in places(plan) if any(s.get("place") == p and s.get("show") in DRAWN + ("t2v",) for s in sc) and need(place_path(root, plan, p))]
-    faces = [c for c in seen(plan) if need(char_path(root, plan, c))]
+    faces = [c for c in seen(plan) if not characters(plan)[c].get("ref") and need(char_path(root, plan, c))]  # one with a picture of its own is not drawn
     img_usd = still_usd(st["image_model"])
     clips = sum(max(least, est_secs(plan, s) / stretch(plan, s)) * usd_s for s in sc if s.get("show") in ("video", "t2v") and need(clip_path(root, plan, s)))
     talk = talk_s * (sum(math.ceil(sum(act_secs(plan, s) for s in a)) for a in acts(plan) if need(act_path(root, plan, a))) if acting(plan) else
@@ -598,6 +598,9 @@ def check(d, plan, online=True) -> bool:
     for cid, c in characters(plan).items():
         if not (c.get("look") or c.get("ref")):
             errs.append(f"character '{cid}' needs a 'look' (or a 'ref' image)")
+    if (plan.get("universe") or {}).get("chosen") and sc:  # the author picked who is in this episode
+        there = {c for s in sc for c in [*cast_of(s), s.get("speaker")]}
+        errs += [f"{c.get('name', cid)} ('{cid}') was chosen for this episode, and no scene has them: put them in a scene's 'cast'" for cid, c in plan["universe"]["cast"].items() if cid not in there]
     for k in ("title", "style"):
         if not plan.get(k):
             errs.append(f"plan missing '{k}'")
@@ -1687,8 +1690,9 @@ def load(d) -> dict:
 
 def run(d, plan, stages=None):
     """Run stages in order (default: everything). Footage queries are resolved first; the plan is checked before any spend."""
-    from . import sources
+    from . import sources, universe
     stages = list(stages or ORDER)
+    universe.sets(d, plan)
     status(d, stage="check", error=None, started=time.strftime("%F %T"))
     if "sources" in stages:
         sources.resolve(d, plan)

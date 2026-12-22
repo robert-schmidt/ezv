@@ -145,7 +145,22 @@ faces, voices and light hold. The voices are the video model's own (a character'
 Define each recurring person in `characters` with a precise `look` (age, hair, face, clothing, one signature detail) or a `ref`
 image (a path in the video folder). ezv draws one reference portrait per character and passes it with every scene that lists
 them in `cast` (and to `talk` scenes of that speaker), so the face, hair and clothes stay the same. Keep wardrobe words identical
-across prompts. Never base a character on a real, identifiable person.
+across prompts. Never base a character on a real, identifiable person; the one exception is a universe's character made from a photo
+by someone who said it is them, or a person who agreed (below).
+
+### Universes (episodes that share rules, a look and a cast)
+A universe is a folder with `universe.json` and its characters' portraits; a video made in it is an episode, and its plan has
+`universe`: the rules, the look, the cast, the places and what happened in the episodes before, copied in when it was started.
+- `ezv universe new "Night Shift" --rules "what it is, what always and never happens" [--look … --story alone|continues]`, then its people: `ezv universe
+  character <slug> "who they are and how they look" --name Maya`, or `--photo me.jpg --agreed` (only for the author or someone who
+  agreed; ask, never assume). `redraw` changes one thing about them, `age` makes the same person older or younger as a new
+  character, `recast` sets name, role, voice and delivery or goes back to an earlier portrait.
+- `ezv script "an idea" --universe <slug> [--cast maya,otto]` writes an episode. With no idea ezv invents one; `ezv universe pitch
+  <slug>` offers three to pick from. `--cast` puts exactly these people in it, and `ezv check` fails when one of them is in no scene.
+- The universe's cast, look and known places are put back after every answer and edit of the plan, so write what they do and say,
+  never how they look. A character of the episode alone goes in `characters` as usual.
+- Once an episode with a character has pictures, voice or clips, that character stays as they are: make another age, or someone new.
+- `talk` lipsync keeps each voice the same in every episode; `acted` acts better, with voices that can differ between takes.
 
 ### Places (continuity)
 Define every location that appears more than once (a studio, a kitchen, the inside of a gill) in `places` with a `look`: what is

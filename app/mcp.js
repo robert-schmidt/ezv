@@ -3,7 +3,7 @@
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 
-const LISTS = new Set(['ezv_list', 'ezv_find']);
+const LISTS = new Set(['ezv_list', 'ezv_find', 'ezv_universes']);
 
 class Ezv {
   constructor({ command, args = ['mcp'], env, cwd, onExit }) {

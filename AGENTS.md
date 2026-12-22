@@ -21,6 +21,9 @@ the same instructions.
   cost estimate: tell the user before medium/high runs) → `ezv run <slug> voice images` → look at `out/stills.jpg` → `ezv run <slug>`.
 - Changing a video that exists: `ezv revise <slug> "<what to change>"` (or edit `plan.json`), then `ezv check <slug>`: `left to pay`
   is the price of the change alone, tell the user before `ezv run <slug>`. `ezv undo <slug>` takes the last change back.
+- A series (the same people, look and rules in several videos): `ezv universe new`, then `character`, `redraw`, `age`, `recast`, `pitch`
+  (`ezv guide`, "Universes"), then `ezv script ["<idea>"] --universe <slug> [--cast a,b]`. A character from a photo needs `--agreed`: ask
+  the user whether it is them or someone who agreed, never assume it. Drawing one is paid (about a cent): say so first.
 - People talking to each other (a sketch, a story): `--set talk=acted` films each exchange as one take, picture and speech together
   (`ezv guide`, "Acted dialogue"). ezv looks at every finished clip and says what is wrong with it (`problems` of a scene in
   `ezv_check`); it never pays for a second one by itself: tell the user, and raise the scene's `redo` if they want it.
@@ -39,11 +42,12 @@ the same instructions.
 
 - `src/ezv/`: `cli.py` (commands), `mcp_server.py` (MCP tools; long jobs are detached `ezv` processes), `presets.py`
   (modes, formats, settings), `dice.py` + `templates/` (types), `writer.py` (idea → plan), `engine.py` (stages, check,
-  timeline, render), `sources.py` (footage search and licence rules), `api.py` (OpenRouter, budget), `remotion/` (the template).
+  timeline, render), `universe.py` (what a series shares; an episode carries its own copy, and `hold` puts it back after every answer), `sources.py` (footage search and licence rules), `api.py` (OpenRouter, budget), `remotion/` (the template).
 - `app/`: the desktop app (Electron, plain JS, no bundler). `main.js` is the only code that touches the machine; `mcp.js` speaks to
-  `ezv mcp`; `app.js` is the page. It holds no video logic: a button is an MCP tool call, so new behaviour goes in the CLI first.
+  `ezv mcp`; `app.js` is the page, `universe.js` its universes. It holds no video logic: a button is an MCP tool call, so new behaviour goes in the CLI first.
   Nothing is paid for before the app has said its price in a question the person can refuse (`pay()` in `app.js`); keep it that way.
-  `cd app && npm test` drives the real window against the real CLI on a copy of a finished video, without spending.
+  `cd app && npm test` drives the real window against the real CLI on a copy of a finished video, without spending, and a universe with
+  stand-ins for the paid models (`test/stand_in`, loaded into the CLI through PYTHONPATH).
   `licence.js` is the app's trial (2 new videos per computer, then a code; the CLI stays free), answers signed by chronic.ro's
   licence server. Tests use `test/licence_stand_in.mjs`, never the live server (it limits by IP, shared with the owner).
 - Releases: a GitHub Release is always an app release, tagged `app-vX.Y.Z` and carrying everything `npm run dist` wrote for both

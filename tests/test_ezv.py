@@ -1,6 +1,7 @@
 """Offline checks: no network, no spend. `pytest` (or `python -m pytest`)."""
 import asyncio
 import json
+import shutil
 
 import pytest
 
@@ -852,3 +853,162 @@ def test_research_is_small_capped_and_never_unsourced(home, monkeypatch):
     says[0] = "Honey keeps for 3000 years, I believe."
     assert writer.research(d, plan, "honey") == "" and plan["settings"]["research"] is False
     assert writer.new("s", "story", "short", "medium", seed=1)[1]["settings"]["research"] is False  # made up: nothing to look up
+
+
+def png(tmp_path, colour="red"):
+    f = tmp_path / f"{colour}.png"
+    engine.ff("-f", "lavfi", "-i", f"color={colour}:s=64x64", "-frames:v", "1", f)
+    return f
+
+
+@pytest.fixture
+def studio(home, tmp_path, monkeypatch):
+    """A stand-in for the paid models: every picture is one red square, every text what `say` holds. Keeps what was asked of them."""
+    import base64
+    from ezv import universe
+    pic, seen, say = base64.b64encode(png(tmp_path).read_bytes()).decode(), {"images": [], "chat": []}, {}
+
+    def call(path, body=None, **k):
+        assert path == "/images", path
+        seen["images"].append(body)
+        return {"data": [{"b64_json": pic}], "usage": {"cost": 0.01}}
+
+    def chat(d, model, messages, cap=None, what="llm", **k):
+        seen["chat"].append((what, model, messages))
+        api.log_cost(d, what, 0.002)
+        got = say[what]
+        return json.dumps(got.pop(0) if isinstance(got, list) else got)
+    monkeypatch.setattr(api, "call", call)
+    monkeypatch.setattr(api, "chat", chat)
+    monkeypatch.setattr(universe, "eyes", lambda st: "a/seer")
+    say["casting"] = {"look": "woman of 30, short black bob, mustard cardigan", "voice": "lily", "delivery": "dry, quick"}
+    return seen, say
+
+
+def test_a_universe_casts_refines_ages_and_locks(studio, tmp_path):
+    from ezv import universe
+    seen, say = studio
+    u = universe.create("Night Shift", "A gas station where the customers are ghosts.", "claymation", mode="low")
+    assert (u["slug"], u["type"], u["story"]) == ("night-shift", "story", "alone") and u["voice"] in dice.VOICES
+    assert universe.create("Night Shift")["slug"] == "night-shift-2" and universe.create("X")["look"]  # a look is rolled when none is given
+    with pytest.raises(SystemExit):
+        universe.create("  ")
+    with pytest.raises(SystemExit):
+        universe.edit("night-shift", {"story": "sometimes"})
+    assert universe.edit("night-shift", {"talk": "acted", "length": "30"})["settings"] == {"talk": "acted", "length": 30} and universe.edit("night-shift", {"talk": "", "length": ""})["settings"] == {}
+    with pytest.raises(SystemExit, match="not a number"):
+        universe.edit("night-shift", {"length": "long"})
+    maya = universe.character("night-shift", "Maya", "a tired cashier")
+    c = universe.load("night-shift")["characters"][maya]
+    assert maya == "maya" and c["voice"] == "lily" and c["look"].startswith("woman of 30") and (tmp_path / "videos/night-shift" / c["ref"]).exists()
+    assert "claymation" in seen["images"][0]["prompt"] and not seen["images"][0].get("input_references")
+    universe.character("night-shift", cid="maya", change="longer hair")
+    assert "woman of 30" in seen["chat"][-1][2][0]["content"][0]["text"]  # whoever reads the new portrait is told what was known: a face does not show its age
+    c2 = universe.load("night-shift")["characters"]["maya"]
+    assert len(c2["tries"]) == 2 and c2["ref"] != c["ref"] and "longer hair" in seen["images"][1]["prompt"] and len(seen["images"][1]["input_references"]) == 1
+    assert universe.recast("night-shift", "maya", pick=0)["characters"]["maya"]["ref"] == c["ref"]  # an earlier one is free
+    universe.recast("night-shift", "maya", {"name": "Maya R.", "voice": "alice"})
+    # a real face needs a yes; as it is, no picture is paid for
+    with pytest.raises(SystemExit, match="yes"):
+        universe.character("night-shift", "Otto", photo=png(tmp_path, "blue"))
+    n = len(seen["images"])
+    otto = universe.character("night-shift", "Otto", photo=png(tmp_path, "blue"), agreed=True, as_is=True)
+    assert len(seen["images"]) == n and universe.load("night-shift")["characters"][otto]["photo"]
+    # an episode that is only written follows a change; one with anything made locks the character, who can still be another age
+    say["script"] = PLAN
+    d, ok = writer.script("the coffee machine is haunted", of="night-shift", cast=["maya"], slug="ep1")
+    assert ok and not universe.locked("night-shift")
+    universe.character("night-shift", cid="maya", change="a red scarf")
+    ref = universe.load("night-shift")["characters"]["maya"]["ref"]
+    plan = json.loads((d / "plan.json").read_text())
+    assert plan["characters"]["maya"]["ref"] == ref and (d / ref).exists()
+    (d / "img").mkdir()
+    (d / "img" / "x.jpg").write_bytes(b"x")
+    for change in (lambda: universe.character("night-shift", cid="maya", change="bald"), lambda: universe.recast("night-shift", "maya", {"name": "Z"}),
+                   lambda: universe.recast("night-shift", "maya", remove=True)):
+        with pytest.raises(SystemExit, match="already made"):
+            change()
+    old = universe.character("night-shift", cid="maya", age="70")
+    o = universe.load("night-shift")["characters"][old]
+    assert (o["name"], o["of"], o["age"]) == ("Maya R. at 70", "maya", "70") and "70 years old" in seen["images"][-1]["prompt"]
+    with pytest.raises(SystemExit, match="another age"):
+        universe.character("night-shift", cid=old, age="90")  # never an age of an age: the face would drift
+    v = universe.view("night-shift")
+    assert v["characters"]["maya"]["locked"] and not v["characters"][otto]["locked"] and v["episodes"] == ["ep1"] and v["usd"]["draw"] > 0
+
+
+PLAN = {"logic": {"question": "q", "answer": "a"}, "beats": [{"point": "The machine speaks."}, {"point": "Maya pays it.", "link": "therefore"}], "title": "Haunted Coffee", "description": "d",
+        "style": "the model's own idea of a style", "characters": {"maya": {"name": "WRONG", "look": "a different woman"}, "ghost": {"name": "Ghost", "look": "a pale man", "voice": "bill"}},
+        "places": {"shop": {"look": "a small shop, neon light"}},
+        "scenes": [{"beat": 0, "show": "video", "say": "The machine speaks.", "prompt": "a coffee machine", "action": "steam rises", "place": "shop", "cast": ["maya"]},
+                   {"beat": 1, "show": "talk", "speaker": "maya", "cast": ["maya", "ghost"], "say": "Fine. Two coins.", "prompt": "Maya at the till", "place": "shop"}]}
+
+
+def test_an_episode_keeps_its_universes_cast_look_and_past(studio, tmp_path, capsys):
+    import copy
+    from ezv import universe
+    seen, say = studio
+    universe.create("Night Shift", "The dead always pay.", "claymation", story="continues", mode="low", type="comedy", overrides={"length": 20})
+    for n in ("Maya", "Otto"):
+        universe.character("night-shift", n, "someone")
+    say["script"] = [copy.deepcopy(PLAN)]
+    d, ok = writer.script("haunted coffee", of="night-shift", cast=["maya"], slug="ep1")
+    p = json.loads((d / "plan.json").read_text())
+    assert ok and (p["type"], p["settings"]["length"], p["style"]) == ("comedy", 20, "claymation")
+    assert p["characters"]["maya"]["name"] == "Maya" and p["characters"]["maya"]["look"].startswith("woman of 30") and p["characters"]["ghost"]["name"] == "Ghost" and "otto" not in p["characters"]
+    asked = seen["chat"][-1][2][1]["content"]
+    assert "The dead always pay." in asked and "every one of them is in it" in asked and "someone" not in asked
+    assert "Episode 1 of Night Shift" in (d / "script.md").read_text()
+    # her portrait is not paid for again, only the ghost's is
+    assert engine.estimate(p, d)["images"] == pytest.approx(engine.still_usd(p["settings"]["image_model"]) * (2 + 1 + 1))
+    # the second one: invented, told what happened, and the shop drawn for the first is its shop too
+    shop = engine.place_path(d, p, "shop")
+    shop.parent.mkdir()
+    shutil.copy(png(tmp_path), shop)
+    two = copy.deepcopy(PLAN)
+    two["places"]["shop"]["look"] = "some other shop"
+    say["script"] = [{**two, "scenes": two["scenes"][:1]}, two]  # the first answer leaves Otto out, whom the author chose
+    two["scenes"][1]["cast"] = ["maya", "otto"]
+    d2, ok = writer.script("", of="night-shift", cast=["maya", "otto"], slug="ep2")
+    p2 = json.loads((d2 / "plan.json").read_text())
+    assert ok and p2["idea"] == "Surprise me, with Maya and Otto" and p2["universe"]["episode"] == 2 and p2["universe"]["spark"]
+    asked = seen["chat"][-2][2][1]["content"]
+    assert "THE STORY SO FAR" in asked and "The machine speaks. Maya pays it." in asked and p2["universe"]["spark"][0] in asked
+    assert "Otto ('otto') was chosen" in seen["chat"][-1][2][-1]["content"]
+    assert engine.place_path(d2, p2, "shop").exists()  # the same picture, copied, not drawn
+    # a guest who took the voice of someone in the cast, here or not, gets another of the same kind
+    mine, p2["characters"]["ghost"] = p2["universe"]["cast"]["otto"]["voice"], {"name": "Ghost", "look": "pale", "voice": p2["universe"]["cast"]["otto"]["voice"]}
+    other = universe.hold(p2)["characters"]["ghost"]["voice"]
+    assert other not in p2["universe"]["voices"] and dice.VOICES[other].split(",")[0] == dice.VOICES[mine].split(",")[0] and p2["characters"]["otto"]["voice"] == mine
+    # a rewrite cannot change who they are
+    say["revise"] = {"changes": ["Maya is blonde"], "set": {"characters": {"maya": {"name": "Maya", "look": "blonde"}}, "style": "oil painting"}, "scenes": {"0": {**p2["scenes"][0], "say": "It talks."}}}
+    writer.revise(d2, engine.load(d2), "make Maya blonde")
+    p2 = json.loads((d2 / "plan.json").read_text())
+    assert p2["scenes"][0]["say"] == "It talks." and p2["characters"]["maya"]["look"].startswith("woman of 30") and p2["style"] == "claymation"
+    # ideas for the next one
+    say["pitch"] = {"pitches": [{"title": "Out of Milk", "idea": "Maya bets Otto he cannot find milk.", "cast": ["maya", "nobody"]}]}
+    assert universe.pitch("night-shift")[0]["cast"] == ["maya"] and universe.view("night-shift")["pitches"][0]["title"] == "Out of Milk"
+    with pytest.raises(SystemExit):
+        writer.script("x", of="night-shift", cast=["nobody"], slug="ep3")
+    with pytest.raises(SystemExit, match="idea"):
+        writer.script(" ")
+    # the universe gone, its episodes stay whole
+    shutil.rmtree(tmp_path / "videos/night-shift")
+    assert engine.check(d2, engine.load(d2), online=False) and not universe.every()
+
+
+def test_universe_tools_over_mcp(studio, home):
+    from ezv import mcp_server
+    app = mcp_server.build()
+
+    def tool(which, **a):
+        r = asyncio.run(app.call_tool(which, a))
+        assert not getattr(r, "is_error", getattr(r, "isError", False)), r
+        return json.loads((r.content if hasattr(r, "content") else r[0] if isinstance(r, tuple) else r)[0].text)
+    u = tool("ezv_universe", name="Night Shift", rules="r", mode="low")
+    assert u["slug"] == "night-shift" and not u["running"] and u["error"] is None and u["usd"]["draw"] > 0
+    assert tool("ezv_universe", slug="night-shift", change={"rules": "new"})["rules"] == "new"
+    assert tool("ezv_universes")["episodes"] == 0
+    for bad in (lambda: tool("ezv_universe", slug="nope"), lambda: tool("ezv_script", idea="x", universe="nope"), lambda: tool("ezv_script", idea="x", cast=["maya"]), lambda: tool("ezv_script")):
+        with pytest.raises(Exception):
+            bad()

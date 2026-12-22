@@ -35,7 +35,7 @@ const KINDS = { image: 'picture', video: 'moving picture', t2v: 'clip', talk: 's
 const PAID = { images: 'pictures', clips: 'clips', lipsync: 'talking clips', voice: 'voices', sfx: 'sound effects', thumbs: 'thumbnails' };
 const plain = (err) => { const h = HINTS.find(([re]) => re.test(err || '')); return h ? `<p>${h[1]}</p>` : ''; };
 
-const S = { app: null, options: null, doctor: null, credit: null, videos: [], view: 'new', slug: null, v: null, timer: null, draft: {}, pending: null, busy: null, log: [] };
+const S = { app: null, options: null, doctor: null, credit: null, videos: [], universes: [], view: 'new', slug: null, v: null, u: null, timer: null, draft: {}, drafts: {}, pending: null, busy: null, log: [] };
 
 function toast(msg) {
   const t = $('#toast');
@@ -80,7 +80,7 @@ const cli = (...want) => {  // is the command line at least this version?
   return true;
 };
 const can = () => cli(0, 3);
-const NEEDS_CLI = [0, 8, 0];  // the command line this version of the app was made for; an older one still works, with less
+const NEEDS_CLI = [0, 9, 0];  // the command line this version of the app was made for; an older one still works, with less
 
 // ---- what is missing before a first video
 function problems() {
@@ -136,7 +136,7 @@ function updateLine() {
 
 async function refreshList() {
   const was = new Set(S.videos.filter((v) => v.running).map((v) => v.slug));
-  S.videos = (await ezv.tool('ezv_list').catch(() => null)) || [];
+  [S.videos, S.universes] = (await Promise.all([ezv.tool('ezv_list').catch(() => null), many() ? ezv.tool('ezv_universes').catch(() => null) : null])).map((x) => x || []);
   const paused = S.videos.find((v) => v.blocked && was.has(v.slug) && !(S.view === 'video' && S.slug === v.slug));
   if (paused) toast(`“${short(paused.title || paused.slug)}” is paused: ${paused.blocked}. Open it to see what to do and carry on.`);
   if (S.pending && S.videos.some((v) => v.slug === S.pending.slug)) S.pending = null;
@@ -146,13 +146,17 @@ async function refreshList() {
 }
 
 function renderSide() {
-  const rows = [...(S.pending ? [{ slug: S.pending.slug, title: short(S.pending.idea), running: true }] : []), ...S.videos];
-  $('#videos').innerHTML = rows.map((v) => {
+  const rows = [...(S.pending ? [{ slug: S.pending.slug, title: short(S.pending.idea), running: true, universe: S.pending.universe, episode: S.pending.episode }] : []), ...S.videos];
+  const row = (v) => {
     const state = v.running ? ['Working', 'run'] : v.blocked ? ['Paused', 'wait'] : v.error ? ['Stopped', 'bad'] : v.stage === 'done' ? [money(v.spent_usd), ''] : v.stage === 'questions' ? ['Waiting for your answers', 'wait'] : ['Script ready', ''];
     return `<button class="vid${S.view === 'video' && S.slug === v.slug ? ' on' : ''}" data-slug="${esc(v.slug)}" title="${esc(v.title || v.slug)}">
       ${v.thumb ? `<img src="${esc(media(v.slug, v.thumb))}" alt="" loading="lazy">` : '<i></i>'}
-      <span class="t">${esc(v.title || v.slug)}</span><span class="s ${state[1]}">${state[0]}</span></button>`;
-  }).join('') || '<p class="empty">The videos you make are kept here.</p>';
+      <span class="t">${esc(v.title || v.slug)}</span><span class="s ${state[1]}">${v.episode ? `${v.episode}. ` : ''}${state[0]}</span></button>`;
+  };
+  const known = new Set(S.universes.map((u) => u.slug)), alone = rows.filter((v) => !known.has(v.universe));  // an episode outlives its universe, as a video
+  $('#videos').innerHTML = S.universes.map((u) => sideUniverse(u, rows.filter((v) => v.universe === u.slug), row)).join('')
+    + (S.universes.length && alone.length ? '<h2>Other videos</h2>' : '') + alone.map(row).join('') || '<p class="empty">The videos you make are kept here.</p>';
+  $('#newuniverse').hidden = !many();
   document.querySelectorAll('#side [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === S.view));
 }
 
@@ -160,30 +164,48 @@ function show(view, slug) {
   clearTimeout(S.timer);
   if ($('#fixit').open) $('#fixit').close();
   if ($('#lock').open) $('#lock').close();
+  if ($('#char').open) $('#char').close();
   $('#toast').hidden = true;  // a note about the screen being left
   S.view = view;
   S.slug = slug || null;
-  S.v = null;
+  S.v = S.u = null;
+  unfold(view === 'universe' ? slug : view === 'video' && [S.pending, ...S.videos].find((v) => v?.slug === slug)?.universe);
   renderSide();
-  ({ new: renderNew, video: openVideo, settings: renderSettings, about: renderAbout })[view]();
+  ({ new: renderNew, video: openVideo, settings: renderSettings, about: renderAbout, universe: openUniverse, newuniverse: renderNewUniverse })[view]();
   main.scrollTop = 0;
 }
 
-// ---- a new video
+// ---- a new video. What is typed is kept for each place it is typed in: a new video, or a universe's next episode
+const draft = (of = '') => (S.draft = S.drafts[of] ||= {});
+const fresh = (of = '', d = {}) => (S.draft = S.drafts[of] = d);
 function renderNew() {
-  const o = S.options, d = S.draft, miss = problems();
+  draft();
+  main.innerHTML = `<div class="start"><h1>What should the video be about?</h1>${notReady()}${ideaForm()}</div>`;
+  readyForm();
+}
+function notReady() {
+  const miss = problems();
+  return miss.length ? `<div class="notice"><p>Before the first video: ${miss.map(esc).join(' ')}</p><button data-view="settings">Finish setup</button></div>` : '';
+}
+function readyForm() {
+  S.draft.files ||= [];
+  renderFiles();
+  if (S.options) shape();
+  trialLine();
+}
+// u: the universe this is the next episode of; its kind, shape and quality are chosen until the person picks others
+function ideaForm(u) {
+  const o = S.options, d = S.draft, miss = problems(), kinds = u && o ? Object.fromEntries(Object.entries(o.types).filter(([k]) => k !== 'auto')) : o?.types;
   const pick = (name, items, label) => `<label>${label}<select name="${name}">${Object.keys(items).map((k) =>
-    `<option value="${esc(k)}"${k === (d[name] || o.defaults[name]) ? ' selected' : ''}>${esc(cap(k))}</option>`).join('')}</select></label>`;
-  main.innerHTML = `<div class="start">
-    <h1>What should the video be about?</h1>
-    ${miss.length ? `<div class="notice"><p>Before the first video: ${miss.map(esc).join(' ')}</p><button data-view="settings">Finish setup</button></div>` : ''}
-    <form id="idea">
-      <textarea name="idea" rows="3" placeholder="One line is enough, but you can use complex prompts too." required ${miss.length ? 'disabled' : 'autofocus'}>${esc(d.idea || '')}</textarea>
+    `<option value="${esc(k)}"${k === (d[name] || (u || o.defaults)[name]) ? ' selected' : ''}>${esc(cap(k))}</option>`).join('')}</select></label>`;
+  return `<form id="idea">
+      ${u ? '<p class="who" id="who"></p>' : ''}
+      <textarea name="idea" rows="3" placeholder="" required ${miss.length ? 'disabled' : u ? '' : 'autofocus'}>${esc(d.idea || '')}</textarea>
       <ul class="files" id="files"></ul>
       <p class="hint" id="reads">${READS}</p>
       <input type="file" id="pick" multiple accept="video/*,image/jpeg,image/png,image/webp,audio/*,.txt,.md" hidden>
       ${o ? `<div class="shape">
-        ${pick('type', o.types, 'Kind')}${pick('format', o.formats, 'Shape')}${pick('mode', o.modes, 'Quality')}
+        ${pick('type', kinds, 'Kind')}${pick('format', o.formats, 'Shape')}${pick('mode', o.modes, 'Quality')}
         <label>Length, seconds<input name="length" type="number" min="8" max="1200" step="1" value="${esc(d.length || '')}"></label>
         <label>Spend at most, $<input name="max_cost" type="number" min="0.05" step="0.05" value="${esc(d.max_cost || '')}"></label>
       </div>
@@ -192,6 +214,7 @@ function renderNew() {
       <div class="go">
         <button class="primary" name="go" value="script" title="Ctrl/⌘ Enter" ${miss.length ? 'disabled' : ''}>Write the script</button>
         <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
+        ${u ? `<button name="go" value="surprise" formnovalidate ${miss.length ? 'disabled' : ''} title="ezv invents the episode, with the characters you picked">Surprise me</button>` : ''}
         <button type="button" class="quiet" data-act="pick" ${miss.length ? 'disabled' : ''}>Add your videos, pictures or music</button>
       </div>
       <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
@@ -199,12 +222,7 @@ function renderNew() {
         The models are paid from your own OpenRouter credit.</p>
       <p class="hint" id="trial" hidden></p>
     </form>
-    <p class="ideas" id="ideas"></p>
-  </div>`;
-  S.draft.files ||= [];
-  renderFiles();
-  if (o) shape();
-  trialLine();
+    ${u ? '' : '<p class="ideas" id="ideas"></p>'}`;
 }
 
 // ---- the person's own videos and pictures, dropped on the new video or picked: each becomes a scene (the CLI's --use)
@@ -252,10 +270,10 @@ function renderFiles() {
     <span class="s">${[cap(x.kind), x.secs ? `${Math.round(x.secs)} s` : '', x.w ? lean(x.w, x.h) : ''].filter(Boolean).join(', ')}</span>
     <button type="button" class="quiet" data-drop="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></li>`).join('');
   const ta = $('#idea textarea'), n = S.draft.files.filter((x) => x.kind !== 'music').length, kinds = [...new Set(S.draft.files.map((x) => x.kind))];
-  ta.placeholder = !n ? 'One line is enough, but you can use complex prompts too.'
+  ta.placeholder = !n ? (S.u ? 'What happens in this episode? One line is enough.' : 'One line is enough, but you can use complex prompts too.')
     : n === 1 ? 'Say what it shows and what to do with it: bring it to life, make us older, add music.'
       : 'Say what each one shows and what to do with them: bring them to life, make us older, add music.';
-  $('#ideas').innerHTML = S.draft.files.length ? kinds.flatMap((k) => OWN[k]).map((i) => `<button class="quiet" data-add="${esc(i)}">${esc(i)}</button>`).join('')
+  if ($('#ideas')) $('#ideas').innerHTML = S.draft.files.length ? kinds.flatMap((k) => OWN[k]).map((i) => `<button class="quiet" data-add="${esc(i)}">${esc(i)}</button>`).join('')
     : IDEAS.map((i) => `<button class="quiet" data-idea="${esc(i)}">${esc(i)}</button>`).join('');
 }
 // the shape follows the material, until the person picks a shape themselves: a wide video in a tall frame loses its sides
@@ -283,7 +301,7 @@ async function shape() {
   const auto = f.type.value === 'auto', was = $('#about span')?.textContent || '';  // the last pick stays up until the new one is in
   $('#about').innerHTML = [auto && was.startsWith('Auto:') ? was : o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(t)}</span>`).join('');
   const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0;
-  const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}),
+  const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}), ...(S.u ? { settings: S.u.settings } : {}),
     ...(cli(0, 5) ? { files: S.draft.files.map((x) => x.path) } : {}) }).catch(() => null);
   if (r && $('#idea') === f && n === shape.n) {
     const n = S.draft.files.filter((x) => x.kind !== 'music').length, it = n === 1 ? 'it' : 'them', ask = f.ask?.checked;
@@ -301,25 +319,27 @@ async function shape() {
 }
 
 async function start(kind) {
-  const f = $('#idea'), idea = f.idea.value.trim();
-  if (!idea || S.busy) return;
+  const f = $('#idea'), u = S.u, surprise = u && kind === 'surprise', idea = surprise ? '' : f.idea.value.trim();
+  if ((!idea && !surprise) || S.busy) return;
   const settings = {};
   if (f.length.value) settings.length = +f.length.value;
   if (f.max_cost.value) settings.max_cost = +f.max_cost.value;
   const base = idea.toLowerCase().normalize('NFKD').replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 48).replace(/-+$/, '') || 'video';
-  let slug = base;
-  for (let n = 2; S.videos.some((v) => v.slug === slug); n++) slug = `${base}-${n}`;  // the same idea twice is two videos
-  const limit = money(f.max_cost.value || f.max_cost.placeholder), ask = !!f.ask?.checked;
+  const next = u && Math.max(0, ...S.videos.filter((v) => v.universe === u.slug).map((v) => v.episode || 0)) + 1, start_ = surprise ? `${u.slug}-episode-${next}` : base;
+  let slug = start_;
+  for (let n = 2; [...S.videos, ...S.universes].some((v) => v.slug === slug); n++) slug = `${start_}-${n}`;  // the same idea twice is two videos
+  const limit = money(f.max_cost.value || f.max_cost.placeholder), ask = !!f.ask?.checked && !surprise;
   if (ask ? !(await pay(S.draft.read_usd, 'Read it first', 'ezv reads your words and files and asks about what is unclear. Nothing else is spent before you answer, and the next step says its price.'))
     : kind === 'make' ? !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your OpenRouter credit without asking again. To see the script and the price first, write the script instead.`, 'Make it'))
-    : !(await pay(S.draft.script_usd, 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))) return;
+    : !(await pay(S.draft.script_usd, surprise ? 'Write a surprise' : 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))) return;
   S.busy = true;
   try {
     const files = S.draft.files.map((x) => x.path);
-    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0, ...(files.length ? { files } : {}), ...(ask ? { ask } : {}) });
-    S.pending = { slug, idea };
+    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0, ...(files.length ? { files } : {}), ...(ask ? { ask } : {}),
+      ...(u ? { universe: u.slug, ...(S.draft.cast?.length ? { cast: S.draft.cast } : {}) } : {}) });
+    S.pending = { slug, idea: idea || 'A surprise', ...(u ? { universe: u.slug, episode: next } : {}) };
     S.draft.files.forEach((x) => URL.revokeObjectURL(x.url));
-    S.draft = {};
+    fresh(u?.slug);
     show('video', slug);
   } finally { S.busy = false; }
 }
@@ -367,6 +387,7 @@ function renderVideo() {
   const idea = plan?.idea || (S.pending?.slug === st.slug ? S.pending.idea : '');
   main.innerHTML = `<div class="thread">
     <header class="head">
+      ${plan?.universe ? crumb(plan.universe, st.slug) : ''}
       <h1>${esc(plan?.title || short(idea) || st.slug)}</h1>
       <p class="tags">${[plan?.type, set.format, set.aspect, set.mode && `${set.mode} quality`].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join('')}
         <span class="spent" id="spent" title="Paid from your OpenRouter credit"></span></p>
@@ -720,7 +741,10 @@ const ACTS = {
   show: () => ezv.open('show', S.slug),
   videos: () => ezv.open('videos'),
   check: () => estimate(),
-  again: () => { S.draft = { idea: S.pending?.idea || '' }; show('new'); },
+  again: () => {
+    const of = S.v?.plan?.universe?.slug || S.pending?.universe, idea = S.v?.plan?.idea || S.pending?.idea || '';
+    if (of && S.universes.some((u) => u.slug === of)) { fresh(of, { idea: /^(Surprise me|A surprise)\b/.test(idea) ? '' : idea }); show('universe', of); } else { fresh('', { idea }); show('new'); }
+  },
   run: async () => {
     const { left, video, check } = S.v, verb = video ? 'Make the changes' : 'Make the video';
     if (!(await pay(left, verb, check?.budget ? `It cannot go over the ${money(check.budget)} you allowed for this video.` : ''))) return;
@@ -766,6 +790,7 @@ document.addEventListener('click', (e) => {
   const d = b.dataset;
   if (d.view) show(d.view);
   else if (d.slug) show('video', d.slug);
+  else if (d.universe) show('universe', d.universe);
   else if (d.link) ezv.open('link', d.link);
   else if (d.fix) fix(d.fix);
   else if (d.drop) { URL.revokeObjectURL(S.draft.files.splice(+d.drop, 1)[0].url); renderFiles(); suit(); }
@@ -832,7 +857,7 @@ document.addEventListener('change', async (e) => {
     const r = await ezv.defaults({ mode: f.mode.value, format: f.format.value, type: f.type.value });
     if (!r.ok) return toast(r.error);
     S.options = await ezv.tool('ezv_options').catch(() => S.options);
-    S.draft = {};
+    fresh();
   }
 });
 document.addEventListener('input', (e) => {
@@ -844,12 +869,12 @@ document.addEventListener('input', (e) => {
 });
 
 // files dropped anywhere on the new video: videos and pictures to build on, or a text file that is the brief or the script
-const over = (on) => $('.start')?.classList.toggle('over', on);
-document.addEventListener('dragover', (e) => { if (e.target.closest?.('.start') && !$('#idea textarea').disabled) { e.preventDefault(); over(true); } });
+const over = (on) => $('.start, .composer')?.classList.toggle('over', on);
+document.addEventListener('dragover', (e) => { if (e.target.closest?.('.start, .composer') && $('#idea textarea')?.disabled === false) { e.preventDefault(); over(true); } });
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) over(false); });
 document.addEventListener('drop', (e) => {
   over(false);
-  if (!e.target.closest?.('.start') || $('#idea textarea').disabled || !e.dataTransfer?.files?.length) return;
+  if (!e.target.closest?.('.start, .composer') || $('#idea textarea')?.disabled !== false || !e.dataTransfer?.files?.length) return;
   e.preventDefault();
   take(e.dataTransfer.files);
 });

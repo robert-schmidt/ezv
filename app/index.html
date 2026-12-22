@@ -9,7 +9,8 @@
 <body>
 <aside id="side">
   <div class="mark" aria-label="ezv">ezv<i></i></div>
-  <button id="new" class="primary" title="New video (Ctrl/⌘ N)">New video</button>
+  <div class="news"><button id="new" class="primary" title="New video (Ctrl/⌘ N)">New video</button>
+    <button id="newuniverse" data-view="newuniverse" title="The same characters, look and rules in many videos" hidden>New universe</button></div>
   <nav id="videos" aria-label="Your videos"></nav>
   <footer>
     <button id="update" data-act="update" hidden>Restart to update</button>
@@ -22,6 +23,8 @@
 <div id="toast" role="status" hidden></div>
 <dialog id="fixit" aria-labelledby="fixit-h"></dialog>
 <dialog id="lock" aria-labelledby="lock-h"></dialog>
+<dialog id="char" aria-labelledby="char-h"></dialog>
 <script src="app.js"></script>
+<script src="universe.js"></script>
 </body>
 </html>

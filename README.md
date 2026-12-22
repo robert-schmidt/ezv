@@ -30,6 +30,8 @@ ezv make "why octopuses have three hearts" --format short --mode low
 - **Different every time:** each video rolls its own structure, angle, look, cast, palette, fonts, caption style and music from the type's pools.
 - **A script that argues:** the writer outlines first (the question, each step and why it follows, the answer), every scene has to serve a step, and an editor reads it before anything is paid for.
 - **Consistent characters and places:** one reference picture per character and per location conditions every later image and clip, with a fixed voice and a lower-third.
+- **Universes:** the rules, a look and a cast that many videos share. Draw the characters from words or from a photo, refine them,
+  age them; then every episode has the same faces, voices and places, and knows what happened before ([more](#universes)).
 - **Real footage, legally:** Commons, Internet Archive, Creative Commons YouTube and Openverse, with licence rules enforced and credits written for you.
 - **Budget-safe:** a cost estimate before anything is paid, a hard cap per video, a cost log, and a cache, so an edit only pays for what changed.
 
@@ -63,7 +65,7 @@ from [Nautilus Live](https://youtu.be/fvOJy6mAcp0) and [Animal Orbis](https://yo
 ## Contents
 
 [Examples](#made-with-ezv) · [Install](#install) · [Desktop app](#the-desktop-app) · [Use it from your AI tool](#use-it-from-your-ai-tool) · [Modes, formats, types](#modes-formats-types) ·
-[Settings](#every-setting) · [Commands](#commands) · [How a video is made](#how-a-video-is-made) · [The plan](#the-plan) ·
+[Settings](#every-setting) · [Commands](#commands) · [How a video is made](#how-a-video-is-made) · [The plan](#the-plan) · [Universes](#universes) ·
 [Footage and licences](#footage-and-licences) · [Costs](#costs) · [Configuration](#configuration) ·
 [Troubleshooting](#troubleshooting) · [Development](#development)
 
@@ -143,6 +145,9 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
 - **Changing a video:** say what to change ("make the opening shorter", "scene 3 at night") or edit the scenes yourself: what
   each says and shows, with its picture beside it. Only what changed is made again; what that costs is shown first, and Undo
   takes the change back for free.
+- **Universes:** next to New video. A universe opens in the list to its episodes; its page has the rules, the cast, the form for
+  the next episode and everything made so far. Click faces to put them in, then write the idea, press Surprise me, or have three
+  ideas pitched ([more](#universes)).
 - **Posting:** a finished video comes with what to paste on YouTube, TikTok and Instagram (title, caption, tags, each with a Copy
   button), a button to the upload page, and on a Mac the share sheet to send the file to your phone. You upload it yourself,
   signed in as you; ezv touches no account. Uploading for you would need a developer app registered and reviewed by each
@@ -154,10 +159,12 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
 - **Updates:** a new version of the app is downloaded in the background from this repository's releases and installed when you
   press Restart to update, or the next time you quit. Videos being made carry on. The command line is updated on its own, in Settings.
 
+<p align="center"><img src="docs/app-universe.jpg" width="100%" alt="A universe in the ezv app: its rules, three characters as portraits with two of them picked, and under them the form for episode 3; on the left the universe is open to its episodes"></p>
+
 ```bash
 cd app && npm install
 npm start          # run it
-npm test           # the trial against a stand-in licence server, then the real window against the real CLI on a copy of a finished video; spends nothing
+npm test           # the trial against a stand-in licence server, then the real window against the real CLI: a universe with stand-in models, and a copy of a finished video; spends nothing
 npm run dist       # installers in app/dist: a dmg and a zip for Apple and Intel Macs, a setup .exe for Windows (npm run dist -- --win)
 ```
 
@@ -273,6 +280,12 @@ ezv make "a fable about a lazy river" -t story -f portrait -m medium \
 | `ezv script "<idea>" [shape]` | research + plan.json + script.md, then a check | cents |
 | `ezv script "<idea>" --ask` | first reads the idea and looks at your files, asks what is unclear (options, or your own words), then writes | a cent or two more |
 | `ezv answer <slug> ['<json>']` | answers those questions when they were asked by a background job (the app, an agent); then writes (and makes, after `make --ask`) | as `script` |
+| `ezv universe new "<name>" --rules "<what it is>" [--look …] [--story alone\|continues] [shape]` | start a universe; `list`, `show`, `edit <slug> field=value` go with it | free |
+| `ezv universe character <slug> "<who, and how they look>" --name <name>` | draw a character, or `--photo <file> --agreed` to make one from a photo (`--as-is`: the photo is the portrait) | about a cent |
+| `ezv universe redraw\|age <slug> <id> "<change>"\|<years>` | change one thing about them / the same person at another age, as a new character | about a cent |
+| `ezv universe recast <slug> <id> [voice=… name=… role=…] [--pick N] [--remove]` | their voice, name, role, an earlier portrait, or out | free |
+| `ezv universe pitch <slug> [--cast a,b]` | three ideas for the next episode | under a cent, in low |
+| `ezv script ["<idea>"] --universe <slug> [--cast a,b]` | write an episode (`make` takes the same); with no idea ezv invents one | as `script` |
 | `ezv new <slug> [shape]` | an empty plan with settings and dice, to write yourself | free |
 | `ezv check <slug>` | validate the plan, estimate the cost and what is left to pay, show the balance | free |
 | `ezv revise <slug> "<change>"` | change a written plan by asking in words; scenes it leaves alone stay cached | under a cent, usually |
@@ -379,6 +392,28 @@ The full format is in [`src/ezv/GUIDE.md`](src/ezv/GUIDE.md) (`ezv guide`). A ta
 ```
 
 Scene kinds: `image`, `video` (image-to-video), `t2v`, `talk`, `footage`, `card`, `title`, `stat`, `chart`.
+
+## Universes
+
+A universe is what a series has in common: its rules (what it is, its tone, what always and what never happens), one look for every
+picture, a cast, and the defaults for its episodes. Each video made in it is an episode: an ordinary video, with its own price,
+budget and folder, which starts from all of that instead of from the dice.
+
+- **Characters** are drawn from words or from a photo, about a cent each. Change one thing at a time ("round glasses"): the rest of
+  the portrait stays, and earlier portraits are a free click away. ezv looks at the finished portrait, writes down what it shows and
+  gives them a voice.
+- **Photos** need a yes: that it is you, or someone who agreed to be in your videos. They speak in one of ezv's own voices, never in a
+  copy of theirs, and the description to post says the video is AI-made. The photo goes to the models that draw them, through
+  OpenRouter, and nowhere else.
+- **Once an episode with them is made, they stay as they are**, so the series holds together. A script alone locks nobody. You can
+  always add someone, or make the same person older or younger: that is a new character beside them.
+- **Episodes** take exactly the people you pick, or whoever the story needs. Write the idea, let ezv invent one, or have three pitched.
+  They stand alone, or tell one story: then each is told what happened before. A place drawn for one episode is the same picture in
+  the next, free.
+- **Changing the rules or the look** counts from the next episode. Deleting a universe leaves its episodes whole.
+
+Tested with two characters and two episodes in low mode, up to their pictures: $0.24 in all, with the same faces and the same room in
+both. With `--set talk=lipsync` each voice is the same in every episode; `talk=acted` has the better acting, but voices can differ.
 
 ## Footage and licences
 

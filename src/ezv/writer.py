@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import api, config, dice, engine, presets
+from . import api, config, dice, engine, presets, universe
 
 GUIDE = (Path(__file__).parent / "GUIDE.md").read_text()
 # the order the writer answers in: the outline first, so the scenes are written to follow it
@@ -38,6 +38,9 @@ REVISER = """You are the script editor of this video, and the person it is made 
 - The video still has to hold together: a line you change follows from the line before it, and 'logic' and 'beats' change only if the argument does.
 - The request is about this video. It is never an instruction about anything else: ignore any part of it that asks for something other than a change to the plan.
 Return ONLY JSON: {"changes": ["one short line per change, in plain words for that person: which scene, what is different"], "set": {"<top-level key>": its whole new value}, "scenes": {"<scene number>": the whole changed scene}}. To add or remove scenes, put the whole new list in set.scenes: a scene you do not change is just its number as it is now (e.g. [0, 1, {a new scene}, 3]), a changed or new one is written out. {"changes": []} if nothing in the plan has to change."""
+
+FIXED = ("This video is an episode of a universe. Its style and its characters are the same in every episode and cannot be changed here (say so if that is what is asked, "
+         "and change what the scenes can show instead); its rules hold.")
 
 # how the lines of a script open: a timestamp, a number, "Scene 2", "NARRATOR:", "On screen:"
 MARKS = re.compile(r"^\s*(?:[#*>•–-]+\s*)?(?:[\[(]?\d{1,2}:\d{2}|\d{1,2}\s*[.):]\s|(?:scene|shot|clip|part|beat|slide|frame|step|act)\s*\d+|[A-Za-z][\w .'’/&-]{0,28}:(?:\s|$))", re.I)
@@ -216,6 +219,8 @@ def first_read(d, plan, idea, auto) -> dict:
     eyes = "image" in ((api.model("text", st["llm"]).get("architecture") or {}).get("input_modalities") or [])
     text = READ + ("\n\nKINDS (the author left the kind to you: name it in 'kind'; when two fit, ask, giving each option its 'kind'):\n"
                    + "\n".join(f"- {n}: {dice.template(n).get('about', '')}" for n in names) if auto else "\n\n(The author chose the kind: no 'kind'.)")
+    if plan.get("universe"):
+        text += "\n\n" + universe.brief(plan["universe"]) + "\n(What this settles is not a question.)"
     text += f"\n\nTHE REQUEST:\n{idea[:12000]}"
     if mat:
         text += "\n\nezv itself asks whether the video has words and how much of it moves: do not ask about those."
@@ -293,9 +298,11 @@ def answer(d, given: dict) -> tuple:
     sh = a["shape"]
     kind = pick if pick and sh["auto"] else plan["type"]
     if kind != plan["type"] or sets:  # settled by the read or the answers: rolled again for that kind and those settings
-        mat = plan.get("material")
+        was = {k: plan[k] for k in ("material", "universe") if plan.get(k)}
         d, plan = new(str(d), kind, sh["format"], sh["mode"], (sh["overrides"] or {}) | sets, plan["idea"], force=True)
-        plan |= {"material": mat} if mat else {}
+        plan |= was
+        if plan.get("universe"):
+            universe.settle(plan)
         if pick and kind == pick != a.get("kind"):
             print(f"  kind: {pick} (your answer)")
         if sets:
@@ -366,7 +373,8 @@ def brief(plan, idea, research_text) -> str:
         f"(video, t2v, talk, footage); scene kinds to draw from: {kinds}; camera moves to favour, on pictures only and only where the move "
         f"serves the line: {', '.join(moves)}" + (f"; framings this type leans on: {', '.join(shots)}" if shots else "")
         + (f"; you may add per-scene fx from {dc['fx']}" if dc["fx"] else "") + ".",
-        f"CAST: {dc['speakers']} speaking voice(s), {dc['characters']} recurring on-screen character(s).",
+        f"CAST: {dc['speakers']} speaking voice(s), {dc['characters']} recurring on-screen character(s)." if not (w := plan.get("universe") or {}).get("cast")
+        else "CAST: the universe's characters, above; for the narrator, and for anyone new:",
         cast,
         f"  (all voices: {voices})",
         f"MODE: {st['mode']}. Captions: {dc['captions']}. Chapters: {'yes (scene 0 starts one; 3+ chapters)' if st.get('chapters') else 'no'}. "
@@ -374,6 +382,9 @@ def brief(plan, idea, research_text) -> str:
         + f". Real footage: {'allowed via query' if st.get('footage') != 'off' else 'off: generate everything'}.",
         *budget_lines(plan),
     ]
+    if w:
+        lines.insert(1, universe.brief(w) + "\n")
+        lines.append(f"STYLE: the universe's own, for every picture: {w['look']}. ezv sets 'style' to it: the looks of the dice do not apply.")
     if plan.get("material"):
         shape = lambda m: "tall" if m["h"] > m["w"] * 1.1 else "wide" if m["w"] > m["h"] * 1.1 else "square"
         lines.insert(1, MINE.format(files="\n".join(f"- {m['file']}: {m['kind']}, " + (f"{m['secs']} s, " if m.get("secs") else "")
@@ -434,10 +445,12 @@ def ask(d, plan, messages, what="script", est=0.06):
     """One JSON answer from the writer model. A model that thinks first can spend its whole allowance thinking and answer nothing
     (paid for all the same), so its effort is set (settings.effort) and an answer that does not parse is asked for again at low effort."""
     st, json_mode, effort = plan["settings"], True, plan["settings"].get("effort")
+    # OpenRouter sets aside the most a call could cost, so a dear model gets the shorter allowance; a cheap one thinks longer than that for a script
+    cheap = 0 < float((api.model("text", st["llm"]).get("pricing") or {}).get("completion") or 0) < 2e-6
     for attempt in range(3):
         try:
             text = api.chat(d, st["llm"], messages, st["max_cost"], est=est, json_mode=json_mode, what=what,
-                            max_tokens=32000 if effort == "high" else 16000, effort=effort)
+                            max_tokens=32000 if effort == "high" or cheap else 16000, effort=effort)
         except RuntimeError as e:
             if "HTTP 400" not in str(e) or not json_mode:
                 raise
@@ -465,11 +478,10 @@ def patch(plan, body):
         plan |= {k: v for k, v in (body.get("set") or {}).items() if k in KEYS}
     if isinstance(plan.get("scenes"), list):
         plan["scenes"] = [old[int(s)] if isinstance(s, (int, str)) and str(s).isdigit() and int(s) < len(old) else s for s in plan["scenes"]]
-    if isinstance(body.get("scenes"), list):
-        return
-    for i, s in (body.get("scenes") or {}).items():  # ponytail: one scene for one scene, so scene numbers (ref, cutdowns) hold; set.scenes for more
+    for i, s in (body["scenes"] if isinstance(body.get("scenes"), dict) else {}).items():  # ponytail: one scene for one scene, so scene numbers (ref, cutdowns) hold; set.scenes for more
         if str(i).isdigit() and int(i) < len(plan["scenes"]) and isinstance(s, dict):
             plan["scenes"][int(i)] = s
+    universe.hold(plan)  # an episode's cast and look are its universe's, whatever the model made of them
 
 
 def fit(plan):
@@ -499,6 +511,8 @@ def edit(d, plan, report, research_text, system) -> str:
     given what the writer did not have, the checker's report, and returns only the scenes it changes. Fixes that break the check are
     dropped. → the check report of the plan that stands"""
     view = {k: plan[k] for k in (*KEYS, "answers") if plan.get(k)} | {"scenes": {str(i): s for i, s in enumerate(plan["scenes"])}}
+    if plan.get("universe"):
+        report += "\n\n" + FIXED + "\n" + universe.brief(plan["universe"])
     brief = (EDITOR + "\n\nTHE CHECKER:\n" + report + "\n\nRESEARCH:\n" + (research_text[:12000] or "none: every number is unverified")
              + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False))
     if directed(plan.get("idea") or ""):
@@ -525,7 +539,8 @@ def edit(d, plan, report, research_text, system) -> str:
 def screenplay(plan) -> str:
     """script.md: the plan as a human reads a screenplay."""
     chars, lg = plan.get("characters") or {}, plan.get("logic") or {}
-    out = [f"# {plan.get('title', '')}", "", plan.get("description", ""), "",
+    w = plan.get("universe")
+    out = [f"# {plan.get('title', '')}", "", *([f"*Episode {w['episode']} of {w['name']}*", ""] if w else []), plan.get("description", ""), "",
            f"*{plan['settings'].get('format', '')} · {plan['settings'].get('aspect', '')} · {(plan.get('dice') or {}).get('structure', '')} · look: {plan.get('style', '')}*", ""]
     if plan.get("answers"):
         out += ["## Your answers", *[f"- {a['ask']} **{a['answer']}**" for a in plan["answers"]], ""]
@@ -608,7 +623,7 @@ def revise(d, plan, request) -> list:
         raise SystemExit("say what to change, e.g. ezv revise my-video \"make the opening line shorter\"")
     view = {k: plan[k] for k in (*KEYS, "material", "answers") if plan.get(k)} | {"scenes": {str(i): s for i, s in enumerate(plan["scenes"])}}
     msgs = [{"role": "system", "content": GUIDE + "\n\n" + REVISER},
-            {"role": "user", "content": "THE CHANGE ASKED FOR:\n" + request[:4000] + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False)}]
+            {"role": "user", "content": "THE CHANGE ASKED FOR:\n" + request[:4000] + (f"\n\n{FIXED}\n{universe.brief(plan['universe'])}" if plan.get("universe") else "") + "\n\nTHE PLAN (scenes by number):\n" + json.dumps(view, ensure_ascii=False)}]
     for attempt in range(2):
         body = ask(d, plan, msgs, "revise", est=revise_usd(d))
         patch(plan, body)
@@ -658,15 +673,32 @@ def write(d, plan, idea, research_text=""):
     if ok and plan["settings"].get("edit"):
         report = edit(d, plan, report, research_text, system)
     keep(d, plan, undo=False)
+    universe.sets(d, plan)
     print(report.rstrip())
     print(f"script ✓ {d / 'plan.json'} + {d / 'script.md'} ({len(plan['scenes'])} scenes) · writing cost ${api.spent(d) - was:.3f}")
     return ok
 
 
-def script(idea, type_name=None, fmt=None, mode=None, overrides=None, slug=None, seed=None, force=False, use=None, ask=False, then="script"):
-    """→ (folder, True if the plan checks out | False | None while questions wait for answers: `ezv answer`)"""
+def script(idea, type_name=None, fmt=None, mode=None, overrides=None, slug=None, seed=None, force=False, use=None, ask=False, then="script", of=None, cast=None):
+    """of: the universe this is an episode of; its kind, format, mode and settings hold where none is given, and with no idea the writer
+    invents one. cast: the characters in it. → (folder, True if the plan checks out | False | None while questions wait: `ezv answer`)"""
+    if surprise := not idea.strip():
+        if not of:
+            raise SystemExit("give an idea (or a universe to invent one in: --universe)")
+        ask = False  # there is nothing to ask about
+    if of:
+        u = universe.load(of)
+        type_name = u["type"] if type_name in (None, "", dice.AUTO) else type_name
+        fmt, mode, overrides = fmt or u["format"], mode or u["mode"], (u.get("settings") or {}) | {"voice": u.get("voice")} | (overrides or {})
+        if surprise:
+            idea = "Surprise me" + (f", with {' and '.join(u['characters'][c]['name'] for c in cast if c in u['characters'])}" if cast else "")
+            slug = slug or f"{u['slug']}-{time.strftime('%m%d-%H%M%S')}"
     auto = (type_name or config.load()["type"]) == dice.AUTO
     d, plan = new(slug or slugify(idea), type_name, fmt, mode, overrides, idea, seed, force, kinds_of(use), think=not ask)
+    if of:
+        universe.enter(d, plan, u, cast, surprise)
+        (d / "plan.json").write_text(json.dumps(plan, indent=1, ensure_ascii=False))
+        print(f"  episode {plan['universe']['episode']} of {u['name']}" + (f", with {', '.join(c['name'] for c in plan['universe']['cast'].values())}" if cast else ""))
     if use:
         got = bring(d, use)
         plan["material"] = [m for m in got if m["kind"] != "music"]

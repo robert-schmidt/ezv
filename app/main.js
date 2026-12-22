@@ -14,11 +14,12 @@ const ABOUT = require('./about.json');
 if (process.env.EZV_APP_DATA) app.setPath('userData', process.env.EZV_APP_DATA);  // tests keep their own settings
 
 const WIN = process.platform === 'win32';
-const TOOLS = new Set(['ezv_doctor', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop', 'ezv_revise', 'ezv_undo', 'ezv_post', 'ezv_answer', 'ezv_resume']);
+const TOOLS = new Set(['ezv_doctor', 'ezv_options', 'ezv_roll', 'ezv_list', 'ezv_status', 'ezv_plan', 'ezv_check', 'ezv_script', 'ezv_make', 'ezv_run', 'ezv_stop', 'ezv_revise', 'ezv_undo', 'ezv_post', 'ezv_answer', 'ezv_resume',
+  'ezv_universes', 'ezv_universe', 'ezv_character', 'ezv_recast', 'ezv_pitch']);
 const SLUG = /^[A-Za-z0-9][\w.-]*$/;  // a folder name in the videos folder, never a path
 const TYPES = { '.mp4': 'video/mp4', '.jpg': 'image/jpeg', '.png': 'image/png', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
   '.srt': 'text/plain; charset=utf-8', '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
-const PAGE = new Set(['index.html', 'app.css', 'app.js']);
+const PAGE = new Set(['index.html', 'app.css', 'app.js', 'universe.js']);
 const INSTALL = 'ezv-video @ https://github.com/robert-schmidt/ezv/archive/refs/heads/main.zip';  // no git needed
 
 let win, ezv, cli, signin, lic, PATH = process.env.PATH || '';  // signin: the `ezv login` that is waiting for the browser
@@ -160,7 +161,7 @@ const handlers = {
   state,
   async tool(name, args = {}) {
     if (!TOOLS.has(name)) throw new Error(`not a tool of this app: ${name}`);
-    if (args.slug !== undefined && !SLUG.test(String(args.slug))) throw new Error('not a video name');
+    for (const k of ['slug', 'universe']) if (args[k] !== undefined && !SLUG.test(String(args[k]))) throw new Error('not a video name');
     if (!ezv) connect();
     if (!ezv) throw new Error('The ezv command line is not installed yet. Open Settings to install it.');
     // the trial: a new video (its first paid step, after the page asked its price) takes one of the free videos.
@@ -239,11 +240,12 @@ const handlers = {
     const r = await dialog.showMessageBox(win, { type: 'question', buttons: [String(button), 'Cancel'], defaultId: 0, cancelId: 1, message: String(message), detail: String(detail) });
     return r.response === 0;
   },
-  async trash(slug, title) {
+  async trash(slug, title, episodes) {  // episodes: how many a universe has; undefined for a video
     const dir = inside(slug);
     if (!dir || !fs.existsSync(dir)) return false;
     const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Move to Trash', 'Cancel'], defaultId: 1, cancelId: 1,
-      message: `Move “${title || slug}” to the Trash?`, detail: 'The video, its script and everything made for it go to the Trash together.' });
+      message: `Move “${title || slug}” to the Trash?`, detail: episodes === undefined ? 'The video, its script and everything made for it go to the Trash together.'
+        : `Its rules and its cast go to the Trash. ${episodes ? 'Its episodes stay, as videos of their own.' : 'It has no episodes yet.'}` });
     if (r.response !== 0) return false;
     await ezv?.call('ezv_stop', { slug }).catch(() => {});
     await shell.trashItem(dir);

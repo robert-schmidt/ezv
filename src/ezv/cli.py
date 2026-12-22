@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, api, config, dice, engine, presets
+from . import __version__, api, config, dice, engine, presets, universe
 
 SHAPE_FLAGS = {  # flag → setting (the rest via --set key=value)
     "aspect": "aspect", "res": "res", "fps": "fps", "length": "length", "max-cost": "max_cost", "image-model": "image_model",
@@ -80,6 +80,8 @@ MCP_SNIPPETS = {
 }
 
 
+IN = "make it an episode of this universe (`ezv universe`): its rules, look, cast and defaults hold; with no idea, ezv invents one"
+WITH = "the universe's characters in this episode, comma-separated ids (default: whoever the story needs)"
 USE = "a video or a picture of your own to build the video from: it becomes a scene, free (repeat for more)"
 
 
@@ -91,6 +93,47 @@ def idea_of(s: str) -> str:
         return f.read_text(encoding="utf-8").strip() if f and f.is_file() else s
     except OSError:  # an idea that merely starts with @
         return s
+
+
+def ids(s):
+    return [x.strip() for x in s.split(",") if x.strip()] if s else None
+
+
+def pairs(xs) -> dict:
+    if bad := [x for x in xs if "=" not in x]:
+        raise SystemExit(f"write it as field=value: {', '.join(bad)}")
+    return {k.strip(): idea_of(v) for k, _, v in (x.partition("=") for x in xs)}
+
+
+def universes(a):
+    if a.what == "list":
+        for u in universe.every():
+            print(f"  {u['slug']:32} {u['episodes']} episodes · {u['characters']} characters  {u['name']}")
+        return
+    if a.what == "new":
+        u = universe.create(a.name, idea_of(a.rules), a.look, a.story, a.type, a.format, a.mode, overrides(a))
+        print(f"universe ✓ {u['name']} ({u['slug']}): {u['type']} · {u['format']} · {u['mode']} · {universe.STORIES[u['story']]}\n  look: {u['look']}\n"
+              f"next: `ezv universe character {u['slug']} \"who they are and how they look\" --name …`, then `ezv script \"an idea\" --universe {u['slug']}`")
+        return
+    if a.what == "edit":
+        universe.edit(a.slug, pairs(a.changes))
+    elif a.what == "character":
+        universe.character(a.slug, a.name, a.look, a.photo, a.agreed, a.as_is)
+    elif a.what == "redraw":
+        universe.character(a.slug, cid=a.id, change=a.change)
+    elif a.what == "age":
+        universe.character(a.slug, a.name, cid=a.id, age=a.age)
+    elif a.what == "recast":
+        universe.recast(a.slug, a.id, pairs(a.changes), a.pick, a.remove)
+    elif a.what == "pitch":
+        universe.pitch(a.slug, ids(a.cast))
+        return
+    if a.what in ("show", "edit", "recast"):
+        u = universe.view(a.slug)
+        print(f"{u['name']} ({u['slug']}): {u['type']} · {u['format']} · {u['mode']} · {universe.STORIES[u['story']]} · ${u['spent_usd']:.2f} spent on its cast\n  look: {u['look']}\n  {u['rules']}")
+        for k, c in u["characters"].items():
+            print(f"  {k:20} {c['name']}: {c['look']} · voice {c['voice']}, {c['delivery']}" + (f" · in “{c['locked']}”, so they stay as they are" if c["locked"] else ""))
+        print(f"  episodes: {', '.join(u['episodes']) or 'none yet'}")
 
 
 def run(argv=None):
@@ -114,11 +157,13 @@ def run(argv=None):
     x.add_argument("slug"), shape_args(x)
     x.add_argument("--force", action="store_true")
     x = sub.add_parser("script", help="idea → research → plan.json + script.md (LLM)")
-    x.add_argument("idea", help="one line, a detailed brief or a finished script; @file reads it from a text file"), x.add_argument("--slug"), shape_args(x)
+    x.add_argument("idea", nargs="?", default="", help="one line, a detailed brief or a finished script; @file reads it from a text file"), x.add_argument("--slug"), shape_args(x)
+    x.add_argument("--universe", help=IN), x.add_argument("--cast", help=WITH)
     x.add_argument("--force", action="store_true"), x.add_argument("--use", action="append", metavar="FILE", help=USE)
     x.add_argument("--ask", action="store_true", help="read the idea and your files first and ask what is unclear, before anything is written (a cent or two)")
     x = sub.add_parser("make", help="idea → finished video (script + every stage)")
     x.add_argument("idea", nargs="?", help="as for `script`; @file reads it from a text file"), x.add_argument("--slug"), shape_args(x)
+    x.add_argument("--universe", help=IN), x.add_argument("--cast", help=WITH)
     x.add_argument("--force", action="store_true"), x.add_argument("--use", action="append", metavar="FILE", help=USE)
     x.add_argument("--preview", action="store_true", help="stop at a half-resolution preview instead of the final render")
     x.add_argument("--ask", action="store_true", help="read the idea and your files first and ask what is unclear, before anything is written (a cent or two)")
@@ -138,6 +183,29 @@ def run(argv=None):
     x = sub.add_parser("status", help="progress, spend and outputs of a video")
     x.add_argument("slug")
     sub.add_parser("list", help="videos in the workdir")
+    x = sub.add_parser("universe", help="a universe: rules, a look and a cast that several videos (episodes) share")
+    us = x.add_subparsers(dest="what", required=True)
+    y = us.add_parser("list", help="the universes in the workdir")
+    y = us.add_parser("new", help="start one (free)")
+    y.add_argument("name"), y.add_argument("--rules", default="", help="what it is about, its tone, what always and what never happens; @file reads it from a text file")
+    y.add_argument("--look", default="", help="the look of every picture in it (default: one is rolled, and stays)")
+    y.add_argument("--story", default="alone", help="alone (every episode stands on its own) or continues (each carries on from the last)"), shape_args(y)
+    y = us.add_parser("show", help="its rules, cast and episodes")
+    y.add_argument("slug")
+    y = us.add_parser("edit", help=f"change {', '.join(universe.FIELDS)}, or any setting, for the episodes to come (free)")
+    y.add_argument("slug"), y.add_argument("changes", nargs="+", metavar="FIELD=VALUE")
+    y = us.add_parser("character", help="draw a new character from words or a photo (the price of one picture)")
+    y.add_argument("slug"), y.add_argument("look", nargs="?", default="", help="who they are and how they look, in words"), y.add_argument("--name", default="")
+    y.add_argument("--photo", help="a portrait photo to make them from"), y.add_argument("--agreed", action="store_true", help="the photo shows you, someone who agreed to be in your videos, or no real person")
+    y.add_argument("--as-is", action="store_true", help="the photo itself is the portrait, not a drawing of it in the universe's look")
+    y = us.add_parser("redraw", help="draw a character again with one thing changed (until an episode is made with them)")
+    y.add_argument("slug"), y.add_argument("id"), y.add_argument("change")
+    y = us.add_parser("age", help="the same person at another age, as a new character")
+    y.add_argument("slug"), y.add_argument("id"), y.add_argument("age", help="a number, or words: \"as a child\""), y.add_argument("--name", default="")
+    y = us.add_parser("recast", help=f"change {', '.join(universe.OWN)}, go back to an earlier portrait, or remove a character (free, until an episode is made with them)")
+    y.add_argument("slug"), y.add_argument("id"), y.add_argument("changes", nargs="*", metavar="FIELD=VALUE"), y.add_argument("--pick", type=int, help="the portrait's number, from 0"), y.add_argument("--remove", action="store_true")
+    y = us.add_parser("pitch", help="three ideas for the next episode (a fraction of a cent to a cent or two)")
+    y.add_argument("slug"), y.add_argument("--cast", help=WITH)
     x = sub.add_parser("find", help="search openly licensed footage (or --images)")
     x.add_argument("query", nargs="+"), x.add_argument("--images", action="store_true"), x.add_argument("-n", type=int, default=6)
     x = sub.add_parser("scout", help="shot list + licence of a YouTube video, to pick from/to")
@@ -179,7 +247,7 @@ def run(argv=None):
         print(f"✓ {d / 'plan.json'}: fill in title, style, characters, scenes (ezv guide), then `ezv check {a.slug}`")
     elif a.cmd == "script":
         from . import writer
-        d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use, a.ask)
+        d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use, a.ask, of=a.universe, cast=ids(a.cast))
         if ok is None:
             sys.exit(0)  # questions wait for answers
         print(f"next: `ezv run {d.name}`" if ok else f"fix the ✗ lines in {d / 'plan.json'}, then `ezv check {d.name}`")
@@ -202,9 +270,9 @@ def run(argv=None):
             print(f"done: {d / 'out'}")
     elif a.cmd == "make":
         from . import writer
-        if a.idea:
-            d, ok = writer.script(idea_of(a.idea), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use, a.ask,
-                                  "preview" if a.preview else "make")
+        if a.idea or a.universe:
+            d, ok = writer.script(idea_of(a.idea or ""), a.type, a.format, a.mode, overrides(a), a.slug, a.seed, a.force, a.use, a.ask,
+                                  "preview" if a.preview else "make", of=a.universe, cast=ids(a.cast))
             if ok is None:
                 sys.exit(0)  # questions wait for answers: `ezv answer` makes the video then
             if not ok:
@@ -252,6 +320,8 @@ def run(argv=None):
             pl = json.loads(f.read_text())
             st = json.loads((f.parent / "status.json").read_text()) if (f.parent / "status.json").exists() else {}
             print(f"  {f.parent.name:40} {pl.get('settings', {}).get('format', '?'):9} {st.get('stage', 'planned'):9} ${st.get('spent', 0):.2f}  {pl.get('title', '')[:50]}")
+    elif a.cmd == "universe":
+        universes(a)
     elif a.cmd == "find":
         from . import sources
         sources.show(" ".join(a.query), "image" if a.images else "video", a.n)

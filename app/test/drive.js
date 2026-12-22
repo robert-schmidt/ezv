@@ -4,21 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = async (win, app, asked) => {
-  const shots = process.env.EZV_APP_SHOTS;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const js = (code) => win.webContents.executeJavaScript(`(async () => { ${code} })()`);
-  const until = async (what, cond, ms = 20000) => {
-    for (const t = Date.now(); ;) {
-      const r = await js(`return (${cond})`);
-      if (r) return r;
-      if (Date.now() - t > ms) throw new Error(`timed out waiting for ${what}`);
-      await sleep(250);
-    }
-  };
-  const shot = async (name) => { await sleep(350); fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG()); };
-  const click = (sel) => js(`document.querySelector(${JSON.stringify(sel)}).click()`);
-  const text = (sel) => js(`return document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
-  const ok = (cond, what) => { if (!cond) throw new Error(what); console.log('e2e ✓', what); };
+  const { sleep, js, until, shot, click, text, ok } = require('./window.js')(win);
   const last = () => asked.at(-1) || {};  // the last thing the app asked permission for
 
   try {
@@ -320,7 +306,7 @@ module.exports = async (win, app, asked) => {
     await until('settings', `document.querySelector('.needs')`);
     const real = await js(`return S.app.version`);
     await js(`S.app.version = '0.2.3'; renderSettings()`);
-    ok(/older than this app expects \(0\.8\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
+    ok(/older than this app expects \(0\.9\.0\)/.test(await text('.needs li')) && await js(`return !document.querySelector('[data-fix=cli]').classList.contains('quiet')`), 'an older command line is named in Settings, with its Update button');
     await click('#signin [data-act=login]');
     await until('the note about signing in', `/needs a newer ezv command line than 0\\.2\\.3/.test(document.querySelector('#toast').textContent)`);
     ok(await js(`return !document.querySelector('#signin .live')`), 'and signing in asks for the update instead of failing');

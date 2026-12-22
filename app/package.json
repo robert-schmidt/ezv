@@ -1,7 +1,7 @@
 {
   "name": "ezv-app",
   "productName": "ezv",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "ezv for the desktop: one line in, a finished video out. A window onto the ezv command line.",
   "author": "Robert Schmidt",
   "license": "MIT",
@@ -9,7 +9,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/licence.mjs && node test/bridge.mjs && node test/e2e.mjs",
+    "test": "node test/licence.mjs && node test/bridge.mjs && node test/universe.mjs && node test/e2e.mjs",
     "dist": "electron-builder --publish never"
   },
   "devDependencies": {
@@ -27,6 +27,7 @@
       "index.html",
       "app.css",
       "app.js",
+      "universe.js",
       "about.json"
     ],
     "electronFuses": {
