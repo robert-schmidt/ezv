@@ -24,7 +24,7 @@ const INSTALL = 'ezv-video @ https://github.com/robert-schmidt/ezv/archive/refs/
 
 let win, ezv, cli, signin, lic, PATH = process.env.PATH || '';  // signin: the `ezv login` that is waiting for the browser
 let update = { state: 'off' }, updater = null;  // off: a development copy, which does not update itself
-const asked = [];  // tests only: every question the app put to the person, answered yes unless asked.refuse is set
+const asked = [];  // tests only: every question the app put to the person, answered by the test (test/window.js)
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -241,19 +241,9 @@ const handlers = {
     if (what === 'install' && update.state === 'ready') updater.quitAndInstall(true, true);  // quietly, and the app comes back
     return update;
   },
-  // before money is spent or something is installed: what, how much, and a way to say no
-  async confirm(message, detail, button) {
-    if (process.env.EZV_APP_DRIVE && !app.isPackaged) { asked.push({ message: String(message), detail: String(detail), button: String(button) }); return !asked.refuse; }
-    const r = await dialog.showMessageBox(win, { type: 'question', buttons: [String(button), 'Cancel'], defaultId: 0, cancelId: 1, message: String(message), detail: String(detail) });
-    return r.response === 0;
-  },
-  async trash(slug, title, episodes) {  // episodes: how many a universe has; undefined for a video
+  async trash(slug) {  // a video or a universe, to the Trash. The page has asked first (ask() in app.js)
     const dir = inside(slug);
     if (!dir || !fs.existsSync(dir)) return false;
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Move to Trash', 'Cancel'], defaultId: 1, cancelId: 1,
-      message: `Move “${title || slug}” to the Trash?`, detail: episodes === undefined ? 'The video, its script and everything made for it go to the Trash together.'
-        : `Its rules and its cast go to the Trash. ${episodes ? 'Its episodes stay, as videos of their own.' : 'It has no episodes yet.'}` });
-    if (r.response !== 0) return false;
     await ezv?.call('ezv_stop', { slug }).catch(() => {});
     await shell.trashItem(dir);
     return true;

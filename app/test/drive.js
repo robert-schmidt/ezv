@@ -4,8 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = async (win, app, asked) => {
-  const { sleep, js, until, shot, click, text, ok } = require('./window.js')(win);
+  const { sleep, js, until, shot, click, text, ok, plainButtons } = require('./window.js')(win, asked);
+  const looks = async (where) => { const bare = await plainButtons(); ok(!bare.length, `every button ${where} looks like one${bare.length ? `, but not: ${bare.join(', ')}` : ''}`); };
   const last = () => asked.at(-1) || {};  // the last thing the app asked permission for
+  const act = process.env.EZV_APP_SCENARIO;  // the drive is three acts that need nothing of each other: test/e2e.mjs runs them at the same time
+  const needs = (cls) => js(`return [...document.querySelectorAll('.needs li${cls}')].find((li) => li.querySelector('b').textContent.startsWith('OpenRouter'))?.textContent || ''`);
 
   try {
     if (process.env.EZV_APP_SCENARIO === 'fresh') {  // nothing installed but uv: the app says so and installs the CLI itself
@@ -23,6 +26,7 @@ module.exports = async (win, app, asked) => {
       return app.exit(0);
     }
     await until('the first screen', `document.querySelector('.start h1')`);
+    if (act === 'setup') {
     ok((await text('.notice p')).includes('not connected to OpenRouter or fal'), 'before signing in the first screen says so and offers setup');
     ok(await js(`return document.querySelector('#idea textarea').disabled`), 'and nothing can be started');
     ok(await js(`return ['settings', 'about'].every((v) => { const b = document.querySelector('#side [data-view=' + v + ']'); return b.querySelector('svg') && b.getAttribute('aria-label') && b.title && !b.textContent.trim(); })`),
@@ -38,6 +42,9 @@ module.exports = async (win, app, asked) => {
     ok(Math.abs(at - 20) < 0.5, 'it can be seeked');
     ok(await js(`return document.querySelectorAll('.page .slug').length > 3 && document.querySelectorAll('.page .cue').length > 3`), 'the script reads as a screenplay');
     ok((await text('#spent')).includes('spent'), `spend is shown: ${await text('#spent')}`);
+    ok(await js(`const r = document.querySelector('.player').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2`), 'and it opens at the video, not at the end of the page');
+    await looks('on a video’s page');
+    await shot('2a-opened');
     await js(`document.querySelector('.head').scrollIntoView()`);  // the picture for the README: the player, not the end of the page
     await shot('2-video');
     await click('[data-act=unclip]');
@@ -47,8 +54,8 @@ module.exports = async (win, app, asked) => {
     await click('[data-view=settings]');
     await until('settings', `document.querySelector('.needs')`);
     ok(await js(`return document.querySelectorAll('.needs li.ok').length`) >= 4, 'settings list what ezv needs and what is there');
-    const needs = (cls) => js(`return [...document.querySelectorAll('.needs li${cls}')].find((li) => li.querySelector('b').textContent.startsWith('OpenRouter'))?.textContent || ''`);
     ok((await needs('.miss')).includes('Sign in'), 'OpenRouter is listed with the other things ezv needs, and signing in is what is missing');
+    await looks('in Settings');
     await shot('6-settings');
 
     // sign in with OpenRouter: the browser comes back to this computer with a code that only the waiting `ezv login` can use
@@ -121,13 +128,41 @@ module.exports = async (win, app, asked) => {
     await sleep(600);
     ok(/^Make the video for about \$\d/.test(last().message) && /OpenRouter credit/.test(last().detail) && await js(`return document.querySelector('#progress').hidden`), `making a video asks first, with the price, and No means nothing runs: ${last().message}`);
     asked.refuse = false;
+    await looks('beside a price');
     await shot('6c-price');
+    asked.hold = true;  // the question itself: seen, and refused with Esc
+    await click('#estimate [data-act=run]');
+    ok(await js(`const b = document.querySelector('#sure'); return b.open && b.className === 'money' && document.activeElement.value === 'yes'`), 'the question is the app’s own window, marked as one about money');
+    await shot('6d-question');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await until('Esc to close it', `!document.querySelector('#sure').open`);
+    await sleep(400);
+    ok(await js(`return document.querySelector('#progress').hidden`), 'and Esc is a no');
+    asked.hold = false;
+    asked.refuse = true;
+    await click('.end [data-act=trash]');
+    await sleep(300);
+    ok(/^Move “.+” to the Trash\?$/.test(last().message) && last().tone === 'bad' && await js(`return S.view === 'video' && S.videos.some((v) => v.slug === 'draft')`), `deleting asks first, and No keeps it: ${last().message}`);
+    asked.refuse = false;
+    require('electron').shell.trashItem = async (p) => fs.rmSync(p, { recursive: true });  // the test's own copy, and not into your Trash
+    await click('.end [data-act=trash]');
+    await until('the deleted video to be gone', `S.view === 'new' && !S.videos.some((v) => v.slug === 'draft')`);
+    ok(!fs.existsSync(path.join(await js(`return S.app.workdir`), 'draft')), 'and Yes takes the video and its folder away');
+    }
+    if (act !== 'setup') await js(`await ezv.setKey('sk-or-v1-not-a-real-key-000000000000'); await reload(); show('new')`);  // the setup act does this by hand
 
+    if (act === 'change') {
     await click('#videos [data-slug=octopus]');
     await until('the video again', `document.querySelector('.player video')`);
     await click('[data-act=render]');
     await until('the edit to start', `document.querySelector('#progress:not([hidden]) .now')?.textContent === 'Edit'`);
     await shot('4-progress');
+    asked.refuse = true;
+    await click('[data-act=stop]');
+    await sleep(300);
+    ok(/^Stop making this video\?$/.test(last().message) && !/charged/.test(last().detail) && await js(`return !document.querySelector('#progress').hidden && S.v.st.running`), `stopping asks first, and No lets it carry on: ${last().detail}`);
+    asked.refuse = false;
     await click('[data-act=stop]');
     await until('the stop', `document.querySelector('.block.bad h2')?.textContent === 'Stopped'`);
     ok(await js(`return document.querySelector('#progress').hidden`), 'a running job can be stopped');
@@ -162,6 +197,20 @@ module.exports = async (win, app, asked) => {
     ok(await js(`return document.querySelectorAll('.scene img').length > 3 && [...document.querySelectorAll('.scene img')].every((i) => i.naturalWidth > 0)`), 'every scene is listed with its picture, its line and what it shows');
     ok(/may have found something wrong in scene \d/.test(await text('#change')) && /a ninth arm appears/.test(await text('#scenes')), 'a flaw seen in a finished clip is said, on the page and beside its scene');
     await shot('5d-scenes');
+    await looks('among the scenes');
+    await click('[data-act=closeScenes]');
+    ok(!/Discard/.test(last().message) && await js(`return document.querySelector('#scenes').hidden`), 'closing scenes nobody touched asks nothing');
+    await click('#change [data-act=scenes]');
+    asked.refuse = true;
+    await js(`document.querySelector('#edit textarea').value += ' Really.'`);
+    for (const away of ['[data-act=closeScenes]', '#new', '#side [data-view=settings]', '#change [data-act=undo], [data-act=render]']) {
+      const n3 = asked.length;
+      await click(away);
+      await sleep(200);
+      ok(asked.length === n3 + 1 && /^Discard what you have not saved/.test(last().message) && await js(`return S.view === 'video' && / Really\\.$/.test(document.querySelector('#edit textarea').value)`), `a changed scene is not thrown away without a question: ${away}`);
+    }
+    asked.refuse = false;
+    await js(`const t = document.querySelector('#edit textarea'); t.value = t.defaultValue`);
     await js(`const f = document.querySelector('#edit'), el = [...f.querySelectorAll('.scene')].find((s) => /, picture/.test(s.querySelector('legend').textContent)).querySelector('textarea[name^=prompt]'); el.value += ' at dusk'; f.requestSubmit()`);
     await until('the price of the change', `document.querySelector('#estimate h2')?.textContent === 'The video is older than its script' && document.querySelector('#estimate .price b')`, 60000);
     ok(/pictures/i.test(await text('#estimate .from')) && !/voices|clips/i.test(await text('#estimate .from')), `one changed picture is priced alone: ${(await text('#estimate .price')).trim()}. ${(await text('#estimate .from')).split('.')[0]}`);
@@ -184,6 +233,9 @@ module.exports = async (win, app, asked) => {
     await until('the rewrite to fail', `document.querySelector('.block.bad h2')?.textContent === 'The change was not made'`, 120000);
     ok((await text('.block.bad')).includes('The script is as it was'), `a change that cannot be made says so and leaves the script alone: ${(await text('.block.bad pre')).slice(0, 80)}`);
     await shot('5f-change-failed');
+    }
+
+    if (act === 'new') {
 
     await click('#new');
     await until('the form', `document.querySelector('#idea textarea') && !document.querySelector('#idea textarea').disabled`);
@@ -194,6 +246,12 @@ module.exports = async (win, app, asked) => {
     ok(true, `the spending limit follows the quality: ${before} becomes ${await js(`return document.querySelector('#idea [name=max_cost]').placeholder`)}`);
     await until('the trial line', `!document.querySelector('#trial').hidden`);
     ok((await text('#trial')) === 'Trial: 2 of 2 free videos left.', `a new video says how many free videos are left: ${await text('#trial')}`);
+    await looks('on a new video');
+    asked.refuse = true;
+    await click('#ideas [data-idea]');
+    await sleep(200);
+    ok(/^Replace what you have typed/.test(last().message) && await js(`return document.querySelector('#idea').idea.value === 'Why the sea is salty'`), 'an example does not replace what was typed without a question');
+    asked.refuse = false;
     await shot('7-new');
     await click('#idea button[value=script]');
     await sleep(500);
@@ -328,8 +386,17 @@ module.exports = async (win, app, asked) => {
     ok((await text('.colophon')).includes('OpenRouter') && await js(`return !!document.querySelector('.colophon [data-link=openrouter]')`), 'About names what ezv is built on, OpenRouter first');
     await until('the trial state in About', `document.querySelector('#licence-state').textContent === 'Unlocked on this computer.'`);
     ok(await js(`return document.querySelector('#licence-links').hidden`), 'About says the app is unlocked, and offers no code once it is');
+    await looks('in About');
+    asked.refuse = true;
+    await click('#update');
+    await sleep(200);
+    ok(/^Restart to install version 9\.9\.9/.test(last().message), `restarting asks first: ${last().detail}`);
+    await shot('10a-about');
     await js(`document.querySelector('#main').scrollTop = 1e6`);
     await shot('10-about');
+    }
+    const discards = asked.filter((q) => /^Discard/.test(q.message)).length;
+    ok(discards === (act === 'change' ? 4 : 0), `nobody is asked about unsaved work when there is none: ${discards}`);
     console.log('e2e ok');
     app.exit(0);
   } catch (e) {

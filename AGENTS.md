@@ -51,6 +51,7 @@ the same instructions.
   `ezv mcp`; `app.js` is the page, `universe.js` its universes. It holds no video logic: a button is an MCP tool call, so new behaviour goes in the CLI first.
   What only the person may decide (keys, providers, limits) is a command `main.js` runs, not a tool, so that no AI connected to `ezv mcp` has it.
   Nothing is paid for before the app has said its price in a question the person can refuse (`pay()` in `app.js`); keep it that way.
+  What stops, deletes, replaces or loses something asks too (`ask()`, and `leave()` for unsaved forms). A section's colour says what it is for (top of `app.css`).
   `cd app && npm test` drives the real window against the real CLI on a copy of a finished video, without spending, and a universe with
   stand-ins for the paid models (`test/stand_in`, loaded into the CLI through PYTHONPATH).
   `licence.js` is the app's trial (2 new videos per computer, then a code; the CLI stays free), answers signed by chronic.ro's

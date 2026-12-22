@@ -57,7 +57,7 @@ function universeForm(u) {
       <label>Spend per episode, $<input name="max_cost" type="number" min="0.05" step="0.05" value="${esc(set.max_cost || '')}" placeholder="by quality"></label>
       ${u ? `<label>Spend on the cast, $<input name="budget" type="number" min="0.05" step="0.05" required value="${esc(d.budget)}"></label>` : ''}</div>
     <p class="hint">How they talk: lip-synced keeps each voice the same in every episode. Acted films a whole exchange in one take, with the best acting, but voices can differ from one episode to the next. Moving picture is the cheapest: their portrait moves while the voice speaks.${cli(0, 10) ? ' Spend in all counts the cast and every episode together.' : ''}</p>
-    <p class="row"><button class="primary">${u ? 'Save' : 'Create it'}</button>${u ? '<button type="button" class="quiet" data-act="closeUniverse">Close without saving</button>' : ''}</p>
+    <p class="row"><button class="primary">${u ? 'Save the changes' : 'Create it'}</button>${u ? '<button type="button" class="quiet" data-act="closeUniverse">Close</button>' : ''}</p>
     <p class="hint">${u ? 'Free. It counts from the next episode on; what is already written stays as it is.' : 'Free. You add the characters next, and can change all of this later.'}</p>
   </form>`;
 }
@@ -71,7 +71,7 @@ function renderNewUniverse() {
 async function saveUniverse(f) {
   const v = Object.fromEntries(['name', 'rules', 'look', 'story', 'type', 'format', 'mode', 'voice', 'budget', 'talk', 'length', 'max_cost'].filter((k) => f[k]).map((k) => [k, f[k].value.trim()]));
   // the limit on all of it is the person's own to set: a command, which no AI program connected to ezv has
-  const limit = async (slug) => { const r = await ezv.universeLimit(slug, f.limit.value || '0'); if (!r.ok) toast(r.error); return r.ok; };
+  const limit = async (slug) => { const r = await ezv.universeLimit(slug, f.limit.value || '0'); if (!r.ok) toast(r.error, true); return r.ok; };
   if (S.u) {
     if (f.limit && +f.limit.value !== +(S.u.own_limit || 0) && !(await limit(S.u.slug))) return;
     S.u = await tool('ezv_universe', { slug: S.u.slug, change: v });
@@ -97,7 +97,7 @@ async function openUniverse() {
   renderUniverse();
   if (u.running) S.timer = setTimeout(watch, 1500);
 }
-const quality = (u) => [cap(u.type), cap(u.format), `${u.mode} quality`, u.story === 'continues' ? 'one continuing story' : 'episodes stand alone'];
+const quality = (u) => [cap(u.type), cap(u.format), `${cap(u.mode)} quality`, u.story === 'continues' ? 'One continuing story' : 'Episodes stand alone'];
 const costs = (u) => [u.spent_usd >= 0.005 ? `${money(u.spent_usd)} spent on the cast` : '', u.limit ? `${money(u.total_usd)} of ${money(u.limit)} in all` : u.total_usd >= u.spent_usd + 0.005 ? `${money(u.total_usd)} in all` : ''].filter(Boolean).join(', ');
 function renderUniverse() {
   const u = S.u, long = u.rules.length > 420 || u.rules.split('\n').length > 6;
@@ -106,14 +106,15 @@ function renderUniverse() {
     <header class="head">
       <h1>${esc(u.name)}</h1>
       <p class="tags">${quality(u).map((t) => `<span>${esc(t)}</span>`).join('')}<span class="spent" title="Paid from your ${esc(purse())} credit. The cast: portraits and ideas">${costs(u)}</span></p>
-      ${u.rules ? `<p class="rules${long ? ' clamp' : ''}" id="said">${esc(u.rules)}</p>${long ? '<p class="row"><button class="quiet" data-act="said">Show all of it</button></p>' : ''}` : ''}
-      <p class="from">The look: ${esc(u.look)}. <button class="quiet" data-act="editUniverse">Change the rules, the look or the defaults</button></p>
+      ${u.rules ? `<p class="rules${long ? ' clamp' : ''}" id="said">${esc(u.rules)}</p>` : ''}
+      <p class="from">The look: ${esc(u.look)}.</p>
+      <p class="row">${long ? '<button class="quiet" data-act="said">Show all of it</button>' : ''}<button data-act="editUniverse">Change the rules, the look or the defaults</button></p>
     </header>
     <section class="block" id="edituniverse" hidden></section>
-    <section class="block"><h2>The cast</h2><div class="cast" id="cast"></div><p class="hint" id="casthint"></p></section>
+    <section class="block"><h2>The cast</h2><p class="hint" id="casthint"></p><div class="cast" id="cast"></div></section>
     <section class="block composer"><h2 id="nexth"></h2>${notReady()}${ideaForm(u)}<div id="pitches"></div></section>
     <section class="block" id="episodes"></section>
-    <p class="row end"><span><button class="quiet" data-act="show">Open the folder</button></span><button class="quiet" data-act="trashUniverse">Delete this universe</button></p>
+    <p class="row end"><span><button class="quiet" data-act="show">Open the folder</button></span><button class="danger" data-act="trashUniverse">Delete this universe</button></p>
   </div>`;
   fillCast();
   fillPitches();
@@ -127,17 +128,17 @@ function fillCast() {
   $('#cast').innerHTML = all.map(([k, c]) => `<div class="face${picked.includes(k) ? ' in' : ''}">
       <button class="pic" data-pickchar="${esc(k)}" aria-pressed="${picked.includes(k)}" title="${picked.includes(k) ? 'Leave them out of the next episode' : 'Put them in the next episode'}"><img src="${esc(face(u, c))}" alt="${esc(c.name)}: ${esc(c.look)}"></button>
       <b>${esc(c.name)}</b><span class="s">${esc(c.role || cap(c.voice))}${c.episodes ? `, in ${c.episodes} episode${c.episodes > 1 ? 's' : ''}` : ''}</span>
-      <button class="quiet" data-char="${esc(k)}" aria-label="${c.locked ? 'About' : 'Change'} ${esc(c.name)}">${c.locked ? 'About them' : 'Change'}</button></div>`).join('')
+      <button class="small" data-char="${esc(k)}" aria-label="${c.locked ? 'About' : 'Change'} ${esc(c.name)}">${c.locked ? 'About them' : 'Change'}</button></div>`).join('')
     + `<button class="face add" data-char=""><i aria-hidden="true">+</i><b>${all.length ? 'Add a character' : 'Add the first character'}</b><span class="s">From words, or from a photo</span></button>`;
   $('#casthint').textContent = !all.length ? 'Everyone here keeps their face, clothes and voice in every episode.' : 'Click a face to put them in the next episode. Pick nobody, and the story takes whoever it needs.';
   const names = picked.map((k) => u.characters[k].name);
   $('#who').innerHTML = !all.length ? 'Nobody lives here yet: ezv makes up the people of this episode, for this episode only.'
-    : names.length ? `With ${picked.map((k) => `<span class="chip"><img src="${esc(face(u, u.characters[k]))}" alt="">${esc(u.characters[k].name)}<button type="button" class="quiet" data-pickchar="${esc(k)}" aria-label="Leave ${esc(u.characters[k].name)} out">×</button></span>`).join('')}`
+    : names.length ? `With ${picked.map((k) => `<span class="chip"><img src="${esc(face(u, u.characters[k]))}" alt="">${esc(u.characters[k].name)}<button type="button" class="quiet x" data-pickchar="${esc(k)}" aria-label="Leave ${esc(u.characters[k].name)} out">×</button></span>`).join('')}`
       : 'With whoever the story needs. Click faces above to choose.';
 }
 function fillPitches() {
   const u = S.u, busy = u.running && pitching(u), failed = u.error && pitching(u);
-  $('#pitches').innerHTML = `<p class="row"><button data-act="pitch" ${u.running || problems().length ? 'disabled' : ''}>${u.pitches?.length ? 'Pitch three other ideas' : 'Pitch me three ideas'}</button>
+  $('#pitches').innerHTML = `<h3>Or start from an idea</h3><p class="row"><button data-act="pitch" ${u.running || problems().length ? 'disabled' : ''}>${u.pitches?.length ? 'Pitch three other ideas' : 'Pitch me three ideas'}</button>
       ${busy ? '<span class="live">Thinking them up</span>' : `<span class="hint">${cap(about(u.usd.pitch))}. From the rules, the people you picked and what happened before.</span>`}</p>
     ${failed ? trouble(u) : ''}
     ${u.pitches?.length && !busy ? `<div class="pitches">${u.pitches.map((p, i) => `<button data-pitch="${i}"><b>${esc(p.title)}</b><span>${esc(p.idea)}</span>
@@ -190,7 +191,7 @@ function casting() {
             <label class="opt"><input type="radio" name="how" value="draw" ${off}${ch.how === 'photo' ? '' : ' checked'}> <span>Draw them in the look of ${esc(u.name)}</span></label>
             <label class="opt"><input type="radio" name="how" value="photo" ${off}${ch.how === 'photo' ? ' checked' : ''}> <span>Use the photo itself as their portrait</span></label>
             <label class="tick"><input type="checkbox" name="agreed" required ${off}${ch.agreed ? ' checked' : ''}> <span>This is me, someone who agreed to be in my videos, or not a real person</span></label>
-            <button type="button" class="quiet" data-act="dropPhoto" ${off}>Remove the photo</button></div></div>
+            <button type="button" class="quiet small" data-act="dropPhoto" ${off}>Remove the photo</button></div></div>
           <p class="hint">They speak in one of ezv’s own voices, never in a copy of theirs. The photo is sent to the models that draw them, through ${purse() === 'own' ? 'OpenRouter' : purse()}, and nowhere else.</p>`
           : `<button type="button" class="drop" data-act="pickPhoto" ${off}>Or start from a portrait photo: drop it here, or click to choose one</button>`}
         ${failed}
@@ -208,20 +209,24 @@ function casting() {
         ${aged ? `<p class="from">${esc(aged.name)} at another age.</p>` : ''}
         ${c.locked ? `<p><b>${esc(c.name)} is in “${esc(c.locked)}”, which is already made, so they stay as they are.</b> ${aged ? '' : 'You can still make them older or younger: that is a new character.'}</p>
           <p class="from">Voice: ${esc(cap(c.voice))}, ${esc(S.options.voices[c.voice] || '')}. ${esc(cap(c.delivery))}.</p>`
-        : `<form id="redraw" class="stack"><label>What to change<textarea name="change" rows="2" required ${off} placeholder="Longer hair, a red scarf, friendlier">${esc(ch.change || '')}</textarea></label>
+        : `<form id="redraw" class="stack part"><label>What to change<textarea name="change" rows="2" required ${off} placeholder="Longer hair, a red scarf, friendlier">${esc(ch.change || '')}</textarea></label>
             <p class="row"><button class="primary" ${off}>Draw them again</button><span class="hint">${cap(price)}. Earlier portraits are kept.</span></p></form>
-          <form id="details" class="stack"><div class="shape"><label>Name<input name="name" required maxlength="60" value="${esc(c.name)}" ${off}></label><label>What they are here<input name="role" value="${esc(c.role || '')}" placeholder="Cashier, the new one" ${off}></label></div>
+          <form id="details" class="stack part"><div class="shape"><label>Name<input name="name" required maxlength="60" value="${esc(c.name)}" ${off}></label><label>What they are here<input name="role" value="${esc(c.role || '')}" placeholder="Cashier, the new one" ${off}></label></div>
             <div class="shape"><label>Voice<select name="voice" ${off}>${voices.map(([k, t]) => `<option value="${esc(k)}"${k === c.voice ? ' selected' : ''}>${esc(cap(k))}: ${esc(t)}</option>`).join('')}</select></label>
             <label>How they speak<input name="delivery" value="${esc(c.delivery)}" ${off}></label></div>
-            <p class="row"><button ${off}>Save</button><button type="button" class="quiet" data-act="removeChar" ${off}>Remove them</button></p></form>`}
-        ${c.of ? '' : `<form id="age" class="stack"><h3>At another age</h3><p class="row">${AGES.map(([n, t]) => `<button type="button" data-age="${n}" ${off}>${t}</button>`).join('')}
+            <p class="row"><button ${off}>Save the details</button></p></form>`}
+        ${c.of ? '' : `<form id="age" class="stack part"><h3>At another age</h3><p class="row">${AGES.map(([n, t]) => `<button type="button" data-age="${n}" ${off}>${t}</button>`).join('')}
             <label class="years">or, years<input name="age" type="number" min="3" max="110" required ${off}></label><button ${off}>Make it</button></p>
             <p class="hint">${cap(price)}. The same person as a new character; ${esc(c.name)} stays.</p></form>`}
         ${failed}
-        <p class="row"><button class="quiet" data-act="closeChar">${drawing ? 'Close, it carries on' : 'Close'}</button></p>
+        <p class="row end"><button class="quiet" data-act="closeChar">${drawing ? 'Close, it carries on' : 'Close'}</button>${c.locked ? '' : `<button class="danger" data-act="removeChar" ${off}>Remove ${esc(c.name)}</button>`}</p>
       </div></div>`;
   }
   if (!box.open) box.showModal();
+}
+async function closeChar() {
+  const f = $('#newchar'), typed = f ? !S.u.running && !!(f.name.value.trim() || f.look.value.trim() || S.ch.photo) : [$('#redraw'), $('#details')].some(touched);
+  if (!typed || await discard()) $('#char').close();
 }
 function openChar(id) { S.ch = { id: id || null }; casting(); }
 async function drawChar(args, verb, more) {
@@ -249,21 +254,25 @@ function crumb(w, slug) {
 
 // ---- everything that can be clicked, dropped or sent here
 Object.assign(ACTS, {
-  editUniverse: () => { const box = $('#edituniverse'); box.hidden = false; box.innerHTML = `<h2>The universe</h2>${universeForm(S.u)}`; box.scrollIntoView({ block: 'start' }); },
-  closeUniverse: () => { $('#edituniverse').hidden = true; $('#edituniverse').innerHTML = ''; },
-  trashUniverse: async () => { if (await ezv.trash(S.u.slug, S.u.name, S.u.episodes.length)) { delete S.drafts[S.u.slug]; await refreshList(); show('new'); } },
+  editUniverse: () => { const box = $('#edituniverse'); if (!box.hidden) return box.scrollIntoView({ block: 'start' }); box.hidden = false; box.innerHTML = `<h2>The rules, the look and the defaults</h2>${universeForm(S.u)}`; box.scrollIntoView({ block: 'start' }); },
+  closeUniverse: async () => { if (!(await leave('#universe'))) return; $('#edituniverse').hidden = true; $('#edituniverse').innerHTML = ''; },
+  trashUniverse: async () => {
+    const { slug, name, episodes } = S.u;
+    if (!(await ask(`Move “${name}” to the Trash?`, `Its rules and its cast go to the Trash. ${episodes.length ? 'Its episodes stay, as videos of their own.' : 'It has no episodes yet.'}`, 'Move to Trash', { tone: 'bad' }))) return;
+    if (await bin(slug)) delete S.drafts[slug];
+  },
   pitch: async () => {
     if (!(await pay(S.u.usd.pitch, 'Pitch three ideas', 'You pick one, change it as you like, and see the price of its script before it is written.', S.u.by?.pitch))) return;
     const cast = S.draft.cast || [];
     await began(tool('ezv_pitch', { universe: S.u.slug, wait_seconds: 0, ...(cast.length ? { cast } : {}) }));
     fillPitches();
   },
-  closeChar: () => $('#char').close(),
+  closeChar,
   pickPhoto: () => $('#photo').click(),
   dropPhoto: () => { const f = $('#newchar'); URL.revokeObjectURL(S.ch.photo.url); S.ch = { ...S.ch, name: f.name.value, look: f.look.value, photo: null, how: '', agreed: false }; casting(); },
   removeChar: async () => {
     const c = S.u.characters[S.ch.id];
-    if (!(await ezv.confirm(`Remove ${c.name} from ${S.u.name}?`, 'No episode has been made with them. What their portrait cost is not given back.', 'Remove'))) return;
+    if (!(await ask(`Remove ${c.name} from ${S.u.name}?`, 'No episode has been made with them. What their portrait cost is not given back.', 'Remove', { tone: 'bad' }))) return;
     S.u = await tool('ezv_recast', { universe: S.u.slug, id: S.ch.id, remove: true });
     $('#char').close();
     fillCast();
@@ -275,8 +284,11 @@ document.addEventListener('click', (e) => {
   if (!b || b.disabled) return;
   const d = b.dataset;
   if (d.fold) { unfold(d.fold, b.getAttribute('aria-expanded') !== 'true'); renderSide(); document.querySelector(`[data-fold="${CSS.escape(d.fold)}"]`)?.focus(); }
-  else if (d.next) { if (S.view === 'universe' && S.slug === d.next) nextEpisode(); else { show('universe', d.next); until(() => $('#idea') && S.slug === d.next).then(nextEpisode); } }
-  else if (d.world) { const f = $('#universe'), w = WORLDS[+d.world]; for (const k of ['name', 'rules', 'look', 'type', 'story']) f[k].value = w[k]; f.name.focus(); }
+  else if (d.next) { if (S.view === 'universe' && S.slug === d.next) nextEpisode(); else { go('universe', d.next); until(() => $('#idea') && S.slug === d.next).then(nextEpisode); } }
+  else if (d.world) {
+    const f = $('#universe'), w = WORLDS[+d.world], own = ['name', 'rules', 'look'];
+    replaces(own.map((k) => f[k].value), WORLDS.flatMap((x) => own.map((k) => x[k]))).then((yes) => { if (yes) { for (const k of [...own, 'type', 'story']) f[k].value = w[k]; f.name.focus(); } });
+  }
   else if (d.pickchar) {
     const at = S.draft.cast.indexOf(d.pickchar);
     if (at < 0) S.draft.cast.push(d.pickchar); else S.draft.cast.splice(at, 1);
@@ -286,12 +298,15 @@ document.addEventListener('click', (e) => {
   else if (d.try) tool('ezv_recast', { universe: S.u.slug, id: S.ch.id, pick: +d.try }).then((u) => { S.u = u; casting(); fillCast(); }).catch(() => {});
   else if (d.age) makeAge(d.age).catch(() => {});
   else if (d.pitch) {
-    const p = S.u.pitches[+d.pitch], f = $('#idea');
-    f.idea.value = S.draft.idea = `${p.title}. ${p.idea}`;
-    S.draft.cast = p.cast.filter((k) => S.u.characters[k]);
-    fillCast();
-    shape();
-    f.idea.focus();
+    const p = S.u.pitches[+d.pitch], f = $('#idea'), said = (x) => `${x.title}. ${x.idea}`;
+    replaces([f.idea.value], S.u.pitches.map(said)).then((yes) => {
+      if (!yes) return;
+      f.idea.value = S.draft.idea = said(p);
+      S.draft.cast = p.cast.filter((k) => S.u.characters[k]);
+      fillCast();
+      shape();
+      f.idea.focus();
+    });
   }
 });
 const until = async (cond) => { for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 50)); };
@@ -315,5 +330,6 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'photo') takePhoto(e.target.files[0]);
   else if (e.target.name === 'how') { const f = e.target.form; S.ch = { ...S.ch, name: f.name.value, look: f.look.value, how: e.target.value, agreed: f.agreed.checked }; casting(); }
 });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#char').open && !$('#sure').open) { e.preventDefault(); closeChar(); } });  // the key, not the dialog's cancel: the browser does not always send that
 $('#char').addEventListener('dragover', (e) => { if ($('#newchar')) e.preventDefault(); });
 $('#char').addEventListener('drop', (e) => { if (!$('#newchar')) return; e.preventDefault(); takePhoto(e.dataTransfer.files[0]); });

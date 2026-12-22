@@ -38,21 +38,50 @@ const plain = (err) => { const h = HINTS.find(([re]) => re.test(err || '')); ret
 
 const S = { app: null, options: null, doctor: null, videos: [], universes: [], view: 'new', slug: null, v: null, u: null, spend: null, timer: null, draft: {}, drafts: {}, pending: null, busy: null, log: [] };
 
-function toast(msg) {
+function toast(msg, bad) {  // a popover, so that it is seen over an open window too
   const t = $('#toast');
   t.textContent = msg;
-  t.hidden = false;
+  t.className = bad ? 'bad' : '';
+  t.hidePopover();
+  t.showPopover();
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => { t.hidden = true; }, 7000);
+  toast.t = setTimeout(() => t.hidePopover(), 7000);
 }
 const words = (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 async function tool(name, args) {
   try { return await ezv.tool(name, args); } catch (e) {
     const w = words(e);
-    if (w.startsWith('licence: ')) lock(w.slice(9)); else toast(w);
+    if (w.startsWith('licence: ')) lock(w.slice(9)); else toast(w, true);
     throw e;
   }
 }
+
+// ---- a question the person can refuse, over whatever is open: before money is spent, something is installed, stopped or taken away.
+// Closing it any other way (Esc, a click beside it) is a no. tone: 'money', or 'bad' for what cannot be had back, where no is the ready answer.
+function ask(message, detail, yes, { no = 'Cancel', tone = '', code } = {}) {
+  const box = $('#sure');
+  if (box.open) return Promise.resolve(false);
+  box.className = tone;
+  box.innerHTML = `<h2 id="sure-h">${esc(message)}</h2>${code ? `<pre class="detail">${esc(detail)}</pre>` : `<p class="detail">${esc(detail)}</p>`}
+    <p class="row"><button class="primary${tone === 'bad' ? ' danger' : ''}" value="yes">${esc(yes)}</button><button class="quiet" value="no">${esc(no)}</button></p>`;
+  box.returnValue = '';
+  box.showModal();
+  $(tone === 'bad' ? '[value=no]' : '[value=yes]', box).focus();
+  return new Promise((done) => box.addEventListener('close', () => done(box.returnValue === 'yes'), { once: true }));
+}
+$('#sure').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) $('#sure').close(b.value); });
+
+// ---- what was typed and not saved is not thrown away without a question
+const flat = (s) => String(s).replace(/[\r\n]+/g, '');  // a one-line field drops line breaks by itself: that is no change
+const touched = (form) => !!form && [...form.elements].some((x) => (x.type === 'checkbox' || x.type === 'radio' ? x.checked !== x.defaultChecked
+  : x.tagName === 'SELECT' ? x.selectedIndex !== Math.max(0, [...x.options].findIndex((o) => o.defaultSelected))
+    : x.defaultValue !== undefined && flat(x.value) !== flat(x.defaultValue)));
+const discard = () => ask('Discard what you have not saved?', 'What you typed or changed here has not been saved or sent, and is lost if you go on.', 'Discard it', { no: 'Keep editing', tone: 'bad' });
+const leave = async (forms = '#edit, #universe, #answers, #revise, #limits') => ![...document.querySelectorAll(forms)].some(touched) || discard();
+async function go(view, slug) { if (await leave()) show(view, slug); }  // where the person goes; show() is where the app goes
+// an example, an idea or a dropped text over what is in the fields: asked about when it is the person's own
+const replaces = async (texts, known = []) => texts.every((t) => !t.trim() || known.includes(t.trim()))
+  || ask('Replace what you have typed?', 'What is there now is not kept.', 'Replace it', { no: 'Keep mine', tone: 'bad' });
 
 // ---- the trial (licence.js in main.js counts it): 2 new videos free on each computer, then a code
 function lock(message) {
@@ -92,7 +121,7 @@ function paidFrom(by) {
 // Nothing is paid for before its price is said, in a dialog that can be refused. Free things (usd 0) are not asked about.
 async function pay(usd, verb, more = '', by) {
   if (usd === 0) return true;
-  return ezv.confirm(`${verb} for ${about(usd)}?`, `${paidFrom(by)} ${more}`.trim(), verb);
+  return ask(`${verb} for ${about(usd)}?`, `${paidFrom(by)} ${more}`.trim(), verb, { tone: 'money' });
 }
 // changing a written video, undo and posting arrived in ezv 0.3.0: an older command line is offered its update instead
 const cli = (...want) => {  // is the command line at least this version?
@@ -154,7 +183,7 @@ function updateLine() {
   const u = S.app.update;
   if (!UPDATE[u.state]) return '';
   return `<span>${esc(UPDATE[u.state](u))}</span>${u.state === 'ready' ? '<button class="primary" data-act="update">Restart to update</button>'
-    : u.state === 'latest' || u.state === 'failed' ? '<button class="quiet" data-act="checkUpdate">Look again</button>' : ''}`;
+    : u.state === 'latest' || u.state === 'failed' ? '<button class="quiet small" data-act="checkUpdate">Look again</button>' : ''}`;
 }
 
 async function refreshList() {
@@ -185,10 +214,8 @@ function renderSide() {
 
 function show(view, slug) {
   clearTimeout(S.timer);
-  if ($('#fixit').open) $('#fixit').close();
-  if ($('#lock').open) $('#lock').close();
-  if ($('#char').open) $('#char').close();
-  $('#toast').hidden = true;  // a note about the screen being left
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  $('#toast').hidePopover();  // a note about the screen being left
   S.view = view;
   S.slug = slug || null;
   S.v = S.u = null;
@@ -223,22 +250,24 @@ function ideaForm(u) {
     `<option value="${esc(k)}"${k === (d[name] || (u || o.defaults)[name]) ? ' selected' : ''}>${esc(cap(k))}</option>`).join('')}</select></label>`;
   return `<form id="idea">
       ${u ? '<p class="who" id="who"></p>' : ''}
-      <textarea name="idea" rows="3" placeholder="" required ${miss.length ? 'disabled' : u ? '' : 'autofocus'}>${esc(d.idea || '')}</textarea>
+      <div class="box">
+      <textarea name="idea" rows="3" placeholder="" aria-label="${u ? 'What happens in this episode' : 'What the video is about'}" required ${miss.length ? 'disabled' : u ? '' : 'autofocus'}>${esc(d.idea || '')}</textarea>
       <ul class="files" id="files"></ul>
-      <p class="hint" id="reads">${READS}</p>
+      <div class="adds"><button type="button" class="small" data-act="pick" ${miss.length ? 'disabled' : ''}>Add your videos, pictures or music</button>
+        <p class="hint" id="reads">${READS}</p></div>
       <input type="file" id="pick" multiple accept="video/*,image/jpeg,image/png,image/webp,audio/*,.txt,.md" hidden>
-      ${o ? `<div class="shape">
+      </div>
+      ${o ? `<div class="opts"><div class="shape">
         ${pick('type', kinds, 'Kind')}${pick('format', o.formats, 'Shape')}${pick('mode', o.modes, 'Quality')}
         <label>Length, seconds<input name="length" type="number" min="8" max="1200" step="1" value="${esc(d.length || '')}"></label>
         <label>Spend at most, $<input name="max_cost" type="number" min="0.05" step="0.05" value="${esc(d.max_cost || '')}"></label>
       </div>
-      <p class="about" id="about"></p>` : ''}
-      ${o && cli(0, 5) ? `<label class="tick ask"><input type="checkbox" name="ask"${localStorage.getItem('ask') === '1' ? ' checked' : ''}> <span>Ask me questions first: ezv reads your words and files, and asks about what is unclear before it writes</span></label>` : ''}
+      <p class="about" id="about"></p>
+      ${cli(0, 5) ? `<label class="tick ask"><input type="checkbox" name="ask"${localStorage.getItem('ask') === '1' ? ' checked' : ''}> <span>Ask me questions first: ezv reads your words and files, and asks about what is unclear before it writes</span></label>` : ''}</div>` : ''}
       <div class="go">
         <button class="primary" name="go" value="script" title="Ctrl/⌘ Enter" ${miss.length ? 'disabled' : ''}>Write the script</button>
         <button name="go" value="make" ${miss.length ? 'disabled' : ''}>Make the whole video</button>
         ${u ? `<button name="go" value="surprise" formnovalidate ${miss.length ? 'disabled' : ''} title="ezv invents the episode, with the characters you picked">Surprise me</button>` : ''}
-        <button type="button" class="quiet" data-act="pick" ${miss.length ? 'disabled' : ''}>Add your videos, pictures or music</button>
       </div>
       <p class="hint"><span id="scriptcost">The script costs a few cents.</span> You read it, and see the price of the video, before anything else is spent.
         Making the whole video goes straight through, up to the spending limit.
@@ -267,6 +296,7 @@ async function take(list, paths) {
   for (const [i, f] of [...list].entries()) {
     const kind = KIND(f), box = $('#idea textarea');
     if (kind === 'text' && f.size <= 200000 && box) {  // a text file is the brief or the script itself
+      if (!(await replaces([box.value], IDEAS))) continue;
       box.value = (await f.text()).trim();
       box.dispatchEvent(new Event('input', { bubbles: true }));
     } else if (!kind || kind === 'text') refused.push(f.name);
@@ -291,7 +321,7 @@ function renderFiles() {
     : x.kind === 'music' ? '<i class="note" aria-hidden="true">♪</i>' : `<img src="${esc(x.url)}" alt="">`}
     <span class="t" title="${esc(x.name)}">${esc(x.name)}</span>
     <span class="s">${[cap(x.kind), x.secs ? `${Math.round(x.secs)} s` : '', x.w ? lean(x.w, x.h) : ''].filter(Boolean).join(', ')}</span>
-    <button type="button" class="quiet" data-drop="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></li>`).join('');
+    <button type="button" class="quiet x" data-drop="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></li>`).join('');
   const ta = $('#idea textarea'), n = S.draft.files.filter((x) => x.kind !== 'music').length, kinds = [...new Set(S.draft.files.map((x) => x.kind))];
   ta.placeholder = !n ? (S.u ? 'What happens in this episode? One line is enough.' : 'One line is enough, but you can use complex prompts too.')
     : n === 1 ? 'Say what it shows and what to do with it: bring it to life, make us older, add music.'
@@ -322,7 +352,7 @@ async function shape() {
   if (!f?.mode) return;
   for (const k of ['idea', 'type', 'format', 'mode', 'length', 'max_cost']) S.draft[k] = f[k].value;
   const auto = f.type.value === 'auto', was = $('#about span')?.textContent || '';  // the last pick stays up until the new one is in
-  $('#about').innerHTML = [auto && was.startsWith('Auto:') ? was : o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(t)}</span>`).join('');
+  $('#about').innerHTML = [auto && was.startsWith('Auto:') ? was : o.types[f.type.value], o.formats[f.format.value], o.modes[f.mode.value]].map((t) => `<span>${esc(cap(t))}</span>`).join('');
   const idea = f.idea.value.trim(), count = idea ? idea.split(/\s+/).length : 0;
   const r = await ezv.tool('ezv_roll', { type: f.type.value, format: f.format.value, mode: f.mode.value, ...(cli(0, 3, 1) ? { idea } : {}), ...(S.u ? { settings: S.u.settings } : {}),
     ...(cli(0, 5) ? { files: S.draft.files.map((x) => x.path) } : {}) }).catch(() => null);
@@ -344,7 +374,7 @@ async function shape() {
 
 async function start(kind) {
   const f = $('#idea'), u = S.u, surprise = u && kind === 'surprise', idea = surprise ? '' : f.idea.value.trim();
-  if ((!idea && !surprise) || S.busy) return;
+  if ((!idea && !surprise) || S.busy || !(await leave('#universe'))) return;
   const settings = {};
   if (f.length.value) settings.length = +f.length.value;
   if (f.max_cost.value) settings.max_cost = +f.max_cost.value;
@@ -352,14 +382,14 @@ async function start(kind) {
   const next = u && Math.max(0, ...S.videos.filter((v) => v.universe === u.slug).map((v) => v.episode || 0)) + 1, start_ = surprise ? `${u.slug}-episode-${next}` : base;
   let slug = start_;
   for (let n = 2; [...S.videos, ...S.universes].some((v) => v.slug === slug); n++) slug = `${start_}-${n}`;  // the same idea twice is two videos
-  const limit = money(f.max_cost.value || f.max_cost.placeholder), ask = !!f.ask?.checked && !surprise;
-  if (ask ? !(await pay(S.draft.read_usd, 'Read it first', 'ezv reads your words and files and asks about what is unclear. Nothing else is spent before you answer, and the next step says its price.', S.draft.by))
-    : kind === 'make' ? !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your ${purse()} credit without asking again. To see the script and the price first, write the script instead.`, 'Make it'))
+  const limit = money(f.max_cost.value || f.max_cost.placeholder), asks = !!f.ask?.checked && !surprise;
+  if (asks ? !(await pay(S.draft.read_usd, 'Read it first', 'ezv reads your words and files and asks about what is unclear. Nothing else is spent before you answer, and the next step says its price.', S.draft.by))
+    : kind === 'make' ? !(await ask(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your ${purse()} credit without asking again. To see the script and the price first, write the script instead.`, 'Make it', { tone: 'money' }))
     : !(await pay(S.draft.script_usd, surprise ? 'Write a surprise' : 'Write the script', 'You read it, and see the price of the video, before anything else is spent.', S.draft.by))) return;
   S.busy = true;
   try {
     const files = S.draft.files.map((x) => x.path);
-    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0, ...(files.length ? { files } : {}), ...(ask ? { ask } : {}),
+    await tool(kind === 'make' ? 'ezv_make' : 'ezv_script', { idea, slug, type: f.type.value, format: f.format.value, mode: f.mode.value, settings, wait_seconds: 0, ...(files.length ? { files } : {}), ...(asks ? { ask: true } : {}),
       ...(u ? { universe: u.slug, ...(S.draft.cast?.length ? { cast: S.draft.cast } : {}) } : {}) });
     S.pending = { slug, idea: idea || 'A surprise', ...(u ? { universe: u.slug, episode: next } : {}) };
     S.draft.files.forEach((x) => URL.revokeObjectURL(x.url));
@@ -396,6 +426,7 @@ async function refreshVideo(full) {
       v.video && can() ? ezv.tool('ezv_post', { slug }).catch(() => null) : null]);
     if (S.slug !== slug) return;
     v.check = null;
+    v.atVideo = v.video && !st.running && !st.error && (!was || JSON.parse(was)[0]);  // opened, or just made: the video is what they came for
     renderVideo();
     if (st.blocked && !st.running && S.fixShown !== `${slug}|${st.started}`) fixit();
     else if (!st.running && S.again === slug) S.again = null;  // it carried on without stopping again
@@ -413,11 +444,11 @@ function renderVideo() {
     <header class="head">
       ${plan?.universe ? crumb(plan.universe, st.slug) : ''}
       <h1>${esc(plan?.title || short(idea) || st.slug)}</h1>
-      <p class="tags">${[plan?.type, set.format, set.aspect, set.mode && `${set.mode} quality`].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join('')}
+      <p class="tags">${[plan?.type, set.format, set.aspect, set.mode && `${set.mode} quality`].filter(Boolean).map((t) => `<span>${esc(cap(t))}</span>`).join('')}
         <span class="spent" id="spent" title="Paid from your ${esc(purse())} credit"></span></p>
     </header>
     ${idea ? `<p class="said${idea.length > 420 || idea.split('\n').length > 6 ? ' clamp' : ''}" id="said">${esc(idea)}</p>` : ''}
-    ${idea.length > 420 || idea.split('\n').length > 6 ? '<p class="row more"><button class="quiet" data-act="said">Show all of it</button></p>' : ''}
+    ${idea.length > 420 || idea.split('\n').length > 6 ? '<p class="row more"><button class="quiet small" data-act="said">Show all of it</button></p>' : ''}
     ${plan?.material?.length ? `<p class="mine" aria-label="Your own material">${plan.material.map((m) => (m.kind === 'video'
       ? `<video src="${esc(media(st.slug, m.file))}#t=0.1" preload="metadata" muted title="${esc(m.file.slice(5))}"></video>`
       : `<img src="${esc(media(st.slug, m.file))}" alt="${esc(m.about || '')}" title="${esc(m.file.slice(5))}${m.about ? `: ${esc(m.about)}` : ''}">`)).join('')}</p>` : ''}
@@ -427,7 +458,7 @@ function renderVideo() {
       <p class="row"><button class="quiet" data-act="unclip">Read the whole script</button></p>
     </section>` : ''}
     ${stills ? `<section class="block"><h2>The pictures</h2><img class="sheet" alt="Every still of the video on one sheet" src="${media(st.slug, 'out/stills.jpg', stamp)}"></section>` : ''}
-    ${video ? `<section class="block"><h2>The video</h2>
+    ${video ? `<section class="block" id="video"><h2>The video</h2>
       <div class="player ${ASPECT[set.aspect] || 'tall'}"><video controls preload="metadata" src="${media(st.slug, 'out/video.mp4', stamp)}"></video></div>
       <p class="row"><button class="primary" data-act="show">Show the file</button><button data-act="render" ${st.running ? 'disabled' : ''} title="Free: the same voices, pictures and clips are cut together again.">Edit it again, free</button></p>
       ${desc && !post ? `<details><summary>Title, description and credits for uploading</summary><pre>${esc(desc)}</pre></details>` : ''}
@@ -435,8 +466,8 @@ function renderVideo() {
     ${video && post ? `<section class="block" id="post"><h2>Post it</h2>
       <p class="from">You upload it yourself, signed in as you: ezv never touches your accounts. Open the upload page, choose the video, and paste what is below.</p>
       ${post.places.map((p, i) => `<details name="post"${i ? '' : ' open'}><summary>${esc(p.name)}</summary>
-        ${p.fields.map(([label, value], j) => `<div class="paste"><b>${esc(label)}</b><pre>${esc(value)}</pre><button data-copy="${i}.${j}">Copy</button></div>`).join('')}
-        <p class="row">${S.app.about.links[`${p.id}-upload`] ? `<button class="primary" data-link="${esc(p.id)}-upload">Open ${esc(p.name.split(' ')[0])}</button>` : ''}
+        ${p.fields.map(([label, value], j) => `<div class="paste"><b>${esc(label)}</b><pre>${esc(value)}</pre><button class="small" data-copy="${i}.${j}">Copy</button></div>`).join('')}
+        <p class="row">${S.app.about.links[`${p.id}-upload`] ? `<button data-link="${esc(p.id)}-upload">Open ${esc(p.name.split(' ')[0])}</button>` : ''}
           <button data-act="show">Show the file</button>${S.app.mac ? '<button data-act="share" title="AirDrop it to your phone, or send it another way.">Send it to your phone</button>' : ''}</p>
         <p class="hint">This video is AI-made. ${esc(p.ai)}</p>
       </details>`).join('')}
@@ -447,16 +478,16 @@ function renderVideo() {
     <section class="block" id="progress" hidden></section>
     ${!st.running && !has && !st.questions ? `<section class="block bad"><h2>The script was not written</h2>
       ${st.blocked ? paused(st.blocked) : plain(st.error)}<pre>${esc(st.error || 'Nothing was logged.')}</pre>
-      <p class="row">${st.blocked ? '<button class="primary" data-act="resume">Carry on</button><button data-act="fixit">What to do</button>' : ''}<button data-act="again">Start again</button><button class="quiet" data-act="trash">Delete</button></p></section>` : ''}
+      <p class="row">${st.blocked ? '<button class="primary" data-act="resume">Carry on</button><button data-act="fixit">What to do</button>' : ''}<button data-act="again">Start again</button><button class="danger" data-act="trash">Delete this video</button></p></section>` : ''}
     ${st.error && has && !st.running ? `<section class="block bad"><h2>${st.error === 'stopped' ? 'Stopped' : st.job === 'revise' ? 'The change was not made' : 'It stopped before the end'}</h2>
       ${st.error === 'stopped' ? '<p>Nothing more is being spent. Everything made so far is kept, so carrying on does not pay for it twice.</p>'
         : `${st.blocked ? paused(st.blocked) : plain(st.error)}<pre>${esc(st.error)}</pre>${st.job === 'revise' ? '<p>The script is as it was.</p>' : ''}`}
       ${st.blocked ? '<p class="row"><button data-act="fixit">What to do</button></p>' : ''}</section>` : ''}
     <details class="log"><summary>What ezv printed</summary><pre id="log"></pre></details>
-    <p class="row end"><span><button class="quiet" data-act="show">Open the folder</button><button class="quiet" data-act="plan">Open the plan file</button></span><button class="quiet" data-act="trash">Delete this video</button></p>
+    <p class="row end"><span><button class="quiet" data-act="show">Open the folder</button><button class="quiet" data-act="plan">Open the plan file</button></span><button class="danger" data-act="trash">Delete this video</button></p>
   </div>`;
   renderProgress();
-  main.scrollTop = main.scrollHeight;
+  if (S.v.atVideo) $('#video').scrollIntoView({ block: 'start' }); else main.scrollTop = main.scrollHeight;
 }
 
 // ---- a job stopped by something only the person can fix (on a provider's side: a key's limit, credit, the key, a busy model, no
@@ -493,7 +524,7 @@ async function resume() {
       : `What is already made is not paid for again.${c.budget ? ` It cannot go over the ${money(c.budget)} you allowed for this video.` : ''}`, st.job === 'revise' ? c.revise_by : c.paid_by);
   } else if (b.through) {
     const limit = money(plan?.settings?.max_cost);
-    yes = await ezv.confirm(`Carry on and make the whole video for up to ${limit}?`, `The script is written and the video made in one go, and it can spend up to ${limit} of your ${purse()} credit without asking again.`, 'Carry on');
+    yes = await ask(`Carry on and make the whole video for up to ${limit}?`, `The script is written and the video made in one go, and it can spend up to ${limit} of your ${purse()} credit without asking again.`, 'Carry on', { tone: 'money' });
   } else yes = await pay(undefined, 'Carry on', 'The script is written; you read it, and see the price of the video, before anything else is spent.');
   if (!yes) return;
   if ($('#fixit').open) $('#fixit').close();
@@ -527,7 +558,7 @@ async function answerQuestions(f) {
   if (f.more.value.trim()) answers.more = f.more.value.trim();
   const limit = money(S.v.plan?.settings?.max_cost);
   if (q.then === 'script' ? !(await pay(q.script_usd, 'Write the script', 'You read it, and see the price of the video, before anything else is spent.'))
-    : !(await ezv.confirm(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your ${purse()} credit without asking again.`, 'Make it'))) return;
+    : !(await ask(`Make the whole video for up to ${limit}?`, `This goes straight through and can spend up to ${limit} of your ${purse()} credit without asking again.`, 'Make it', { tone: 'money' }))) return;
   await tool('ezv_answer', { slug: S.slug, answers, wait_seconds: 0 });
   refreshVideo(true);
 }
@@ -575,13 +606,14 @@ async function estimate() {
     ${v.left === undefined ? '' : v.left === 0 ? '<p class="price"><b>Free</b> to make: everything it needs is already made, only the edit runs again</p>'
       : `<p class="price"><b>${esc(cap(about(v.left)))}</b> to make ${v.video ? 'the changes' : made ? 'the rest' : 'it'}</p>
       <p class="from">${kinds ? `${esc(cap(kinds))}. ` : ''}${made ? 'What is already made is not paid for again. ' : ''}${budget ? `${c.spent >= 0.005 ? `${money(c.spent)} spent so far of` : 'You allowed'} ${money(budget)} for this video. ` : ''}
-        ${esc(paidFrom(c.paid_by))} ${using().map((a, _, all) => `<button class="quiet" data-link="${CREDIT[a.id]}">Add credit${all.length > 1 ? ` on ${a.name}` : ''}</button>`).join('')}</p>
+        ${esc(paidFrom(c.paid_by))}</p>
       ${c.limits?.length ? `<p class="from">${c.limits.map((x) => `${x.kind === 'universe' ? esc(x.name) : 'This month'}: ${money(x.used)} of ${money(x.cap)} spent`).join('. ')}.</p>` : ''}`}
     ${said('✗') ? `<ul class="trouble">${said('✗')}</ul>` : ''}${said('!') ? `<ul class="notes">${said('!')}</ul>` : ''}
-    <form id="budget" class="row"><label>Spend at most, $<input name="max" type="number" min="0.05" step="0.05" value="${esc(budget ?? '')}"></label><button>Set</button></form>
-    <p class="row"><button class="primary" data-act="run" ${c.ok ? '' : 'disabled'}>${v.video ? 'Make the changes' : c.spent >= 0.05 && made ? 'Carry on' : 'Make the video'}</button><button class="quiet" data-act="check">Check again</button></p>
+    <p class="row"><button class="primary" data-act="run" ${c.ok ? '' : 'disabled'}>${v.video ? 'Make the changes' : c.spent >= 0.05 && made ? 'Carry on' : 'Make the video'}</button><button class="quiet" data-act="check">Check again</button>
+      ${v.left ? using().map((a, _, all) => `<button class="quiet" data-link="${CREDIT[a.id]}">Add credit${all.length > 1 ? ` on ${a.name}` : ''}</button>`).join('') : ''}</p>
+    <form id="budget" class="row"><label>Spend at most, $<input name="max" type="number" min="0.05" step="0.05" value="${esc(budget ?? '')}"></label><button>Set the limit</button></form>
     <details><summary>The whole check</summary><pre>${esc(c.report)}</pre></details>`;
-  main.scrollTop = main.scrollHeight;
+  if (!v.atVideo) main.scrollTop = main.scrollHeight;
 }
 
 // Changing a video that is written: say it in words (one small writing call), or edit the scenes by hand (free).
@@ -591,14 +623,14 @@ function renderChange() {
   if (!box || !has || st.running) return;
   box.hidden = false;
   if (!can()) {
-    box.innerHTML = `<h2>Change something</h2><p class="from">Changing a written video needs a newer ezv command line than ${esc(S.app.version || 'this one')}. <button data-view="settings">Update it in Settings</button></p>`;
+    box.innerHTML = `<h2>Change something</h2><p class="from">Changing a written video needs a newer ezv command line than ${esc(S.app.version || 'this one')}. </p><p class="row"><button data-view="settings">Update it in Settings</button></p>`;
     return;
   }
   const flawed = (c?.scenes || []).filter((s) => s.problems?.length).map((s) => s.n + 1);
   box.innerHTML = `<h2>Change something</h2>
     ${flawed.length ? `<p>ezv looked at the finished clips and may have found something wrong in scene ${esc(flawed.join(', '))}. Open the scenes to read what, and tick the ones to make again.</p>` : ''}
     <form id="revise"><textarea name="change" rows="2" required placeholder="Say what to change: make the opening shorter, set scene 3 at night, a calmer voice"></textarea>
-      <p class="row"><button class="primary">Rewrite it</button><button type="button" data-act="scenes">Edit the scenes yourself</button>
+      <p class="row"><button>Rewrite it</button><button type="button" data-act="scenes">Edit the scenes yourself</button>
         ${c?.undo ? '<button type="button" class="quiet" data-act="undo">Undo the last change</button>' : ''}</p></form>
     <p class="hint">Rewriting costs ${about(c?.revise_usd)}. You then see what changed, and what making it again costs, before anything is made.
       Editing the scenes yourself is free. Only what changes is paid for again.</p>`;
@@ -620,7 +652,7 @@ function renderScenes() {
         ${drawn ? `<label class="tick"><input type="checkbox" name="redo-${i}"> Make this ${s.show === 't2v' ? 'clip' : s.show === 'video' ? 'picture and its clip' : 'picture'} again from the same words</label>` : ''}</div>
     </fieldset>`;
   }).join('')}
-      <p class="row"><button class="primary">Save the changes</button><button type="button" class="quiet" data-act="closeScenes">Close without saving</button></p>
+      <p class="row"><button class="primary">Save the changes</button><button type="button" class="quiet" data-act="closeScenes">Close</button></p>
       <p class="hint">Saving is free, and can be undone. You see what making the changed scenes costs before anything is made.
         A changed line has its whole paragraph read again; a changed picture is drawn again, and its clip with it.</p>
     </form>`;
@@ -696,7 +728,8 @@ function renderSettings() {
     ${o ? `<section><h2>New videos start as</h2><form id="defaults" class="shape">${select('type', o.types)}${select('format', o.formats)}${select('mode', o.modes)}</form></section>` : ''}
     <section><h2>Where videos are kept</h2>
       <p class="path">${esc(a.workdir)}</p>
-      <p class="row"><button data-act="folder">Change</button><button class="quiet" data-act="videos">Open</button></p>
+      <p class="row"><button data-act="folder">Change the folder</button><button class="quiet" data-act="videos">Open it</button></p>
+      <p class="hint">The list on the left then shows the new folder. The videos you have stay where they are.</p>
     </section>
   </div>`;
   renderProviders();
@@ -714,9 +747,9 @@ function renderProviders() {
         <button type="button" class="quiet" data-link="${link}">Make a key</button></form></details>`;
   const card = (x) => `<li class="${x.on && x.key && !x.error ? 'ok' : ''}">
       ${two ? `<label class="tick"><input type="checkbox" role="switch" name="${x.id}" form="routing"${x.on && x.key ? ' checked' : ''}${x.key ? '' : ' disabled'}> <b>${x.name}</b></label>` : `<b>${x.name}</b>`}
-      <span>${state(x)}</span>${x.key ? `<button class="quiet" data-link="${CREDIT[x.id]}">Add credit</button>` : '<i></i>'}
-      <div>${x.id === 'fal' ? paste('falkey', x, 'falkeys') : `<p class="row" id="signin">${S.signin ? '<span class="live">Waiting for you in the browser</span><button data-act="cancelLogin">Cancel</button>'
-        : `<button class="${on.length ? 'quiet' : 'primary'}" data-act="login">${x.key ? 'Sign in again' : 'Sign in with OpenRouter'}</button>`}</p>${paste('key', x, 'keys')}`}</div></li>`;
+      <span>${state(x)}</span>${x.key ? `<button class="quiet small" data-link="${CREDIT[x.id]}">Add credit</button>` : '<i></i>'}
+      <div>${x.id === 'fal' ? paste('falkey', x, 'falkeys') : `<p class="row" id="signin">${S.signin ? '<span class="live">Waiting for you in the browser</span><button class="quiet small" data-act="cancelLogin">Cancel</button>'
+        : `<button class="${on.length ? 'quiet' : 'primary'} small" data-act="login">${x.key ? 'Sign in again' : 'Sign in with OpenRouter'}</button>`}</p>${paste('key', x, 'keys')}`}</div></li>`;
   const first = (v, label) => `<label class="opt"><input type="radio" name="first" value="${v}" form="routing"${d.providers.use_first === v ? ' checked' : ''}> <span>${label}</span></label>`;
   box.innerHTML = `<h2>Providers</h2>
     <p>${two ? 'OpenRouter and fal run the models, and you pay them directly, from your own credit there. Use either one, or both.' : 'OpenRouter runs the models, and you pay it directly, from your own credit there.'}
@@ -738,13 +771,13 @@ async function spending() {
     ${top ? `<progress max="${top}" value="${Math.min(top, s.spent)}" aria-label="Spent of this month’s limit"></progress>` : ''}
     <p class="from">${by.length > 1 ? `${by.map(([k, usd]) => `${NAME[k] || esc(k)} ${money(usd)}`).join(', ')}. ` : ''}${s.being_made >= 0.005 ? `About ${money(s.being_made)} more is being made now. ` : ''}Deleted videos stay counted.</p>
     <form id="limits"><p>Spend at most</p><div class="shape">${field('month', 'A month', 'no limit')}${field('universe', 'A universe', 'no limit')}${field('video', 'A video', 'by quality')}</div>
-      <p class="row"><button>Save</button></p></form>
+      <p class="row"><button>Save the limits</button></p></form>
     <p class="hint">ezv stops before it would pass a limit, and says which one. A universe counts its cast and all its episodes, and can have a limit of its own on its page. By quality, a video may cost $1, $4 or $15.
       AI programs that use ezv for you can see the limits for the month and for universes, not raise them.</p>`;
 }
 
 async function fix(name) {
-  if (S.busy || !(await ezv.confirm('Run this on your computer?', S.app.fixes[name], 'Run it'))) return;
+  if (S.busy || !(await ask('Run this on your computer?', S.app.fixes[name], 'Run it', { code: true }))) return;
   S.busy = true;
   const log = $('#fixlog');
   log.hidden = false;
@@ -769,26 +802,34 @@ function renderAbout() {
     <p>This window is a face for the ezv command line, which does all the work and is updated on its own, in Settings.
       There is no ezv account. Your keys and your videos stay on this computer; paid work goes to OpenRouter or fal, whichever you use, with your own key.</p>
     <p class="row"><button class="primary" data-link="repo">Source on GitHub</button><button data-link="issues">Report a problem</button><button class="quiet" data-link="licence">MIT licence</button></p>
-    <h2>Trial</h2>
+    <section><h2>Trial</h2>
     <p id="licence-state">Checking the trial…</p>
     <p class="row" id="licence-links" hidden><button data-act="enterCode">Enter a code</button><button class="quiet" data-link="buy">Get a code</button></p>
     <p class="from">The app makes 2 new videos free on each computer; then a code unlocks it. Carrying on with a video you have started
       (making it, changing it, answering its questions) is not counted, and the ezv command line is free. The trial is counted by the licence
       server for this computer, so reinstalling the app does not start it again; the check sends a scrambled identifier of this computer,
-      nothing else.</p>
-    <h2>Built on</h2>
+      nothing else.</p></section>
+    <section><h2>Built on</h2>
     <p>Every model is called through OpenRouter or fal and paid from your credit there. Remotion and ffmpeg do the edit,
       yt-dlp fetches openly licensed footage, uv installs the command line, Electron draws this window.</p>
-    <p class="row">${[['openrouter', 'OpenRouter'], ['fal', 'fal'], ['remotion', 'Remotion'], ['ffmpeg', 'ffmpeg'], ['yt-dlp', 'yt-dlp'], ['uv', 'uv'], ['electron', 'Electron']]
-      .map(([k, name]) => `<button class="quiet" data-link="${k}">${name}</button>`).join('')}</p>
+    <p class="places">${[['openrouter', 'OpenRouter'], ['fal', 'fal'], ['remotion', 'Remotion'], ['ffmpeg', 'ffmpeg'], ['yt-dlp', 'yt-dlp'], ['uv', 'uv'], ['electron', 'Electron']]
+      .map(([k, name]) => `<button class="link" data-link="${k}">${name}</button>`).join('')}</p></section>
+    <section><h2>Version</h2>
     <p class="versions">App ${esc(a.app)}${a.version ? `, ezv ${esc(a.version)}` : ''}. Made by Robert Schmidt.</p>
-    <p class="row versions" id="updates">${updateLine()}</p>
+    <p class="row versions" id="updates">${updateLine()}</p></section>
   </div>`;
   ezv.licence().then((l) => {
     if (S.view !== 'about') return;
     $('#licence-state').textContent = l.message;
     $('#licence-links').hidden = l.state === 'licensed';
   }).catch(() => {});
+}
+
+async function bin(slug) {
+  if (!(await ezv.trash(slug).catch((e) => { toast(words(e), true); return false; }))) return false;
+  await refreshList();
+  show('new');
+  return true;
 }
 
 // ---- everything that can be clicked
@@ -803,6 +844,7 @@ const ACTS = {
     if (of && S.universes.some((u) => u.slug === of)) { fresh(of, { idea: /^(Surprise me|A surprise)\b/.test(idea) ? '' : idea }); show('universe', of); } else { fresh('', { idea }); show('new'); }
   },
   run: async () => {
+    if (!(await leave('#edit'))) return;
     const { left, video, check } = S.v, verb = video ? 'Make the changes' : 'Make the video';
     if (!(await pay(left, verb, check?.budget ? `It cannot go over the ${money(check.budget)} you allowed for this video.` : '', check?.paid_by))) return;
     await tool('ezv_run', { slug: S.slug, wait_seconds: 0 });
@@ -812,7 +854,7 @@ const ACTS = {
   pick: () => $('#pick').click(),
   said: () => { const open = !$('#said').classList.toggle('clamp'); $('[data-act=said]').textContent = open ? 'Show less' : 'Show all of it'; },
   share: () => ezv.open('share', S.slug),
-  closeScenes: () => { $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
+  closeScenes: async () => { if (!(await leave('#edit'))) return; $('#scenes').hidden = true; $('#scenes').innerHTML = ''; },
   login: async () => {
     if (S.signin) return;
     if (!can()) return toast(`Signing in with OpenRouter needs a newer ezv command line than ${S.app.version || 'this one'}. Press Update beside “ezv command line” first.`);
@@ -826,17 +868,27 @@ const ACTS = {
     toast(r.ok ? 'Signed in. OpenRouter made a key for ezv on this computer.' : gaveUp ? 'The sign-in was cancelled. Nothing was changed.' : `Not signed in. ${r.error || ''}`);
   },
   cancelLogin: () => { S.signin = 'cancelled'; return ezv.cancelLogin(); },
-  undo: async () => { await tool('ezv_undo', { slug: S.slug }); toast('The script from before the last change is back. Undo again to return to the change.'); refreshVideo(true); },
-  render: async () => { await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
-  stop: async () => { await tool('ezv_stop', { slug: S.slug }); refreshVideo(); },
+  undo: async () => { if (!(await leave('#edit'))) return; await tool('ezv_undo', { slug: S.slug }); toast('The script from before the last change is back. Undo again to return to the change.'); refreshVideo(true); },
+  render: async () => { if (!(await leave('#edit'))) return; await tool('ezv_run', { slug: S.slug, stages: ['render'], wait_seconds: 0 }); refreshVideo(); },
+  stop: async () => {
+    const { st, has } = S.v, free = ['check', 'render', 'cutdowns', 'preview'].includes(st.stage);
+    const [what, then] = st.job === 'revise' ? ['rewriting the script', 'The script stays as it was.'] : has ? ['making this video', 'What is made so far is kept, and carrying on later does not pay for it twice.']
+      : ['writing the script', 'What is written so far is not kept.'];
+    if (!(await ask(`Stop ${what}?`, `${then}${free ? '' : ' What a model is making at this moment may still be charged.'}`, 'Stop', { no: 'Let it carry on', tone: 'bad' }))) return;
+    await tool('ezv_stop', { slug: S.slug });
+    refreshVideo();
+  },
   resume: () => resume(),
   fixit: () => fixit(),
   later: () => $('#fixit').close(),
   openFix: () => ezv.open('fix', S.v.st.blocked.url),
   credit: () => { const on = using().filter((a) => a.left != null); if (on.length === 1) ezv.open('link', CREDIT[on[0].id]); else show('settings'); },
-  trash: async () => { if (await ezv.trash(S.slug, S.v?.plan?.title)) { await refreshList(); show('new'); } },
+  trash: async () => {
+    const { st, plan } = S.v;
+    if (await ask(`Move “${plan?.title || short(plan?.idea) || S.slug}” to the Trash?`, `The video, its script and everything made for it go to the Trash together.${st.running ? ' It is being made now: that stops.' : ''}`, 'Move to Trash', { tone: 'bad' })) await bin(S.slug);
+  },
   folder: async () => { if (await ezv.chooseFolder()) { await reload(); renderSettings(); } },
-  update: () => ezv.update('install'),
+  update: async () => { if (await ask(`Restart to install version ${S.app.update.version}?`, 'Videos being made carry on. What you have typed and not sent is not kept.', 'Restart')) ezv.update('install'); },
   checkUpdate: () => ezv.update('check'),
   enterCode: async () => lock((await ezv.licence()).message),
   unlockLater: () => $('#lock').close(),
@@ -846,9 +898,9 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
   const d = b.dataset;
-  if (d.view) show(d.view);
-  else if (d.slug) show('video', d.slug);
-  else if (d.universe) show('universe', d.universe);
+  if (d.view) go(d.view);
+  else if (d.slug) go('video', d.slug);
+  else if (d.universe) go('universe', d.universe);
   else if (d.link) ezv.open('link', d.link);
   else if (d.fix) fix(d.fix);
   else if (d.drop) { URL.revokeObjectURL(S.draft.files.splice(+d.drop, 1)[0].url); renderFiles(); suit(); }
@@ -858,11 +910,14 @@ document.addEventListener('click', (e) => {
   }
   else if (d.idea || d.add) {
     const box = $('#idea').idea, had = d.add && box.value.trim().replace(/[.\s]*$/, '');
-    box.value = had ? `${had}. ${d.add}.` : d.idea || `${d.add}.`;
-    box.focus();
-    shape();
+    replaces(d.idea ? [box.value] : [], IDEAS).then((yes) => {
+      if (!yes) return;
+      box.value = had ? `${had}. ${d.add}.` : d.idea || `${d.add}.`;
+      box.focus();
+      shape();
+    });
   } else if (d.act) Promise.resolve(ACTS[d.act]()).catch(() => {});
-  else if (b.id === 'new') show('new');
+  else if (b.id === 'new') go('new');
 });
 
 document.addEventListener('submit', async (e) => {
@@ -875,7 +930,7 @@ document.addEventListener('submit', async (e) => {
     refreshVideo(true);
   } else if (f.id === 'revise') {
     const change = f.change.value.trim();
-    if (!change || !(await pay(S.v.check?.revise_usd, 'Rewrite the script', 'Nothing else is made yet: you see what changed, and what making it again costs, first.', S.v.check?.revise_by))) return;
+    if (!change || !(await leave('#edit')) || !(await pay(S.v.check?.revise_usd, 'Rewrite the script', 'Nothing else is made yet: you see what changed, and what making it again costs, first.', S.v.check?.revise_by))) return;
     await tool('ezv_revise', { slug: S.slug, change, wait_seconds: 0 });
     refreshVideo();
   } else if (f.id === 'edit') saveScenes(f).catch(() => {});
@@ -894,16 +949,18 @@ document.addEventListener('submit', async (e) => {
     if (S.view === 'new') $('#trial').hidden = true;
   }
   else if (f.id === 'key' || f.id === 'falkey') {
-    const r = await ezv.setKey(f.key.value, f.id === 'falkey' ? 'fal' : 'openrouter');
+    const who = accounts().find((a) => a.id === (f.id === 'falkey' ? 'fal' : 'openrouter'));
+    if (who.key && !who.error && !(await ask(`Replace the ${who.name} key?`, `The key this computer holds now is not kept. ezv pays with the new one from here on.`, 'Replace it', { tone: 'bad' }))) return;
+    const r = await ezv.setKey(f.key.value, who.id);
     f.key.value = '';
-    if (!r.ok) return toast(r.error);
+    if (!r.ok) return toast(r.error, true);
     await reload();
-    S.keyOpen = using().some((a) => a.error && a.id === (f.id === 'falkey' ? 'fal' : 'openrouter')) ? f.id : '';  // open for another try
+    S.keyOpen = using().some((a) => a.error && a.id === who.id) ? f.id : '';  // open for another try
     renderSettings();
     toast('Key saved.');
   } else if (f.id === 'limits') {
     const r = await ezv.limits(Object.fromEntries(['month', 'universe', 'video'].map((k) => [k, f[k].value || '0'])));
-    if (!r.ok) return toast(r.error);
+    if (!r.ok) return toast(r.error, true);
     S.options = await ezv.tool('ezv_options').catch(() => S.options);  // a new video's own limit starts from the one for each video
     await spending();
     toast('Saved. ezv stops before it would pass a limit.');
@@ -921,15 +978,16 @@ document.addEventListener('change', async (e) => {
     const { name, value, checked, type } = e.target;
     [...f.elements].forEach((x) => { x.disabled = true; });
     const r = await ezv.providers({ [name]: type === 'checkbox' ? (checked ? 'on' : 'off') : value });
-    if (!r.ok) toast(r.error);
+    if (!r.ok) toast(r.error, true);
     await balance();
     if (S.view === 'settings') { renderProviders(); document.querySelector(`#providers [name=${name}]${type === 'radio' ? ':checked' : ''}`)?.focus(); }
   }
   if (f?.id === 'defaults') {
     const r = await ezv.defaults({ mode: f.mode.value, format: f.format.value, type: f.type.value });
-    if (!r.ok) return toast(r.error);
+    if (!r.ok) return toast(r.error, true);
     S.options = await ezv.tool('ezv_options').catch(() => S.options);
     fresh();
+    toast('Saved. New videos start like this.');
   }
 });
 document.addEventListener('input', (e) => {
@@ -953,8 +1011,9 @@ document.addEventListener('drop', (e) => {
 
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && e.key === 'n') { e.preventDefault(); show('new'); }
-  if (mod && e.key === ',') { e.preventDefault(); show('settings'); }
+  if ($('#sure').open) return;  // the question first
+  if (mod && e.key === 'n') { e.preventDefault(); go('new'); }
+  if (mod && e.key === ',') { e.preventDefault(); go('settings'); }
   if (mod && e.key === 'Enter' && e.target.form?.id === 'idea') { e.preventDefault(); start('script').catch(() => {}); }
 });
 

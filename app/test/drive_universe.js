@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = async (win, app, asked) => {
-  const { js, until, shot, click, text, ok, sleep } = require('./window.js')(win);
+  const { js, until, shot, click, text, ok, sleep, plainButtons } = require('./window.js')(win, asked);
+  const looks = async (where) => { const bare = await plainButtons(); ok(!bare.length, `every button ${where} looks like one${bare.length ? `, but not: ${bare.join(', ')}` : ''}`); };
   const last = () => asked.at(-1) || {};
   const videos = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'))).workdir;
   const fill = (form, v) => js(`const f = document.querySelector('${form}'); for (const [k, x] of Object.entries(${JSON.stringify(v)})) { if (typeof x === 'boolean') f[k].checked = x; else f[k].value = x; f[k].dispatchEvent?.(new Event('input', { bubbles: true })); }`);
@@ -32,6 +33,10 @@ module.exports = async (win, app, asked) => {
     await fill('#newchar', { name: 'Maya', look: 'a tired cashier in her thirties' });
     await shot('u3-new-character');
     asked.refuse = true;
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await sleep(400);
+    ok(/^Discard/.test(last().message) && await js(`return document.querySelector('#char').open && document.querySelector('#newchar').name.value === 'Maya'`), 'Esc does not throw away a character half described');
     await send('#newchar');
     await sleep(500);
     ok(/^Draw Maya for (about|under) \$/.test(last().message) && await js(`return !S.u.running && !Object.keys(S.u.characters).length`), `a portrait says its price first, and no means no: ${last().message}`);
@@ -44,6 +49,7 @@ module.exports = async (win, app, asked) => {
     await send('#redraw');
     await until('the second portrait', `document.querySelectorAll('.tries button').length === 2 && !S.u.running`, 20000);
     const second = await js(`return S.u.characters.maya.ref`);
+    await looks('in the casting window');
     await shot('u4-character');
     await click('[data-try="0"]');
     await until('the first one back', `S.u.characters.maya.ref !== ${JSON.stringify(second)}`);
@@ -79,11 +85,22 @@ module.exports = async (win, app, asked) => {
     ok(/^Pitch three ideas for/.test(last().message), `ideas say their price: ${last().message}`);
     await until('three ideas', `document.querySelectorAll('.pitches button').length === 3`, 20000);
     ok(await js(`return document.querySelector('#idea').idea.value === 'half a thought'`), 'what was being typed is left alone while they are thought up');
+    await looks('on a universe’s page');
     await js(`document.querySelector('.thread').scrollIntoView()`);
     await shot('u6-universe');
     await js(`document.querySelector('.composer').scrollIntoView()`);
     await shot('u6b-ideas');
+    asked.refuse = true;
     await click('[data-pitch="1"]');
+    await sleep(200);
+    ok(/^Replace what you have typed/.test(last().message) && await js(`return document.querySelector('#idea').idea.value === 'half a thought'`), 'an idea does not replace what was typed without a question');
+    asked.refuse = false;
+    await click('[data-pitch="1"]');
+    await until('the idea', `document.querySelector('#idea').idea.value.startsWith('Idea 2')`);
+    const n = asked.length;
+    await click('[data-pitch="0"]');
+    await click('[data-pitch="1"]');
+    ok(asked.length === n, 'going from one idea to another asks nothing');
     ok(await js(`const f = document.querySelector('#idea'); return f.idea.value.startsWith('Idea 2. Maya find') && S.draft.cast.join() === 'maya'`), 'a click takes an idea, with its people');
     await click('#newuniverse');
     await click('#new');
@@ -140,8 +157,19 @@ module.exports = async (win, app, asked) => {
     await click('[data-universe=night-shift]');
     await until('the page again', `document.querySelector('[data-act=editUniverse]')`);
     await click('[data-act=editUniverse]');
+    await click('[data-act=closeUniverse]');
+    ok(await js(`return document.querySelector('#edituniverse').hidden`), 'the form opens and closes again, untouched, without a question');
+    await click('[data-act=editUniverse]');
     await fill('#universe', { rules: 'Now it is a bakery.', length: '30', talk: '' });
     await shot('u9-edit');
+    asked.refuse = true;
+    await click('#new');
+    await sleep(200);
+    ok(/^Discard/.test(last().message) && await js(`return S.view === 'universe' && document.querySelector('#universe').rules.value === 'Now it is a bakery.'`), 'changed rules are not left behind without a question');
+    await click('[data-act=trashUniverse]');
+    await sleep(200);
+    ok(/^Move “Night Shift” to the Trash/.test(last().message) && /Its episodes stay/.test(last().detail) && await js(`return S.view === 'universe'`), `deleting a universe says what goes and what stays: ${last().detail}`);
+    asked.refuse = false;
     await send('#universe');
     await until('the new rules', `document.querySelector('.rules')?.textContent === 'Now it is a bakery.'`);
     ok(await js(`return S.u.settings.length === 30 && !('talk' in S.u.settings) && (await ezv.tool('ezv_plan', { slug: ${JSON.stringify(first)} })).universe.rules !== 'Now it is a bakery.'`), 'new rules count from the next episode; the ones written keep theirs');
@@ -157,6 +185,11 @@ module.exports = async (win, app, asked) => {
     await until('both to be on', `document.querySelector('[name=fal]')?.checked && document.querySelector('[name=first]:checked')?.value === 'cheapest' && document.querySelector('[name=fallback]').checked`);
     ok((await text('#credit')) === '$9.00 OpenRouter, $8.10 fal' && (await text('.needs li:nth-child(2)')).includes('$9.00 left on OpenRouter, $8.10 left on fal'), `a pasted key switches fal on, and both balances are shown: ${await text('#credit')}`);
     ok(!(await js(`return document.body.innerHTML`)).includes('only-a-stand-in-secret'), 'the key itself is nowhere on the page');
+    asked.refuse = true;
+    await js(`const f = document.querySelector('#falkey'); f.key.value = 'another-key-id:another-stand-in-secret'; f.requestSubmit()`);
+    await sleep(300);
+    ok(/^Replace the fal key/.test(last().message) && last().tone === 'bad' && await js(`return document.querySelector('[name=fal]').checked`), `a key that works is not replaced without a question: ${last().detail}`);
+    asked.refuse = false;
     await shot('u10-providers');
     await click('[name=first][value=fal]');
     await until('fal to be first', `S.doctor.providers.use_first === 'fal' && document.querySelector('[name=first][value=fal]')?.checked && !document.querySelector('[name=first]').disabled`);
@@ -220,6 +253,8 @@ module.exports = async (win, app, asked) => {
     await js(`await refreshList(); show('video', ${JSON.stringify(first)})`);
     await until('the orphan', `document.querySelector('.crumb')`);
     ok(await js(`return !document.querySelector('.uni') && document.querySelectorAll('#videos .vid').length === 2 && !document.querySelector('.crumb button') && document.querySelector('.crumb img').naturalWidth > 0`), 'without its universe an episode is still whole');
+    const discards = asked.filter((x) => /^Discard/.test(x.message)).length;
+    ok(discards === 2, `nobody is asked about unsaved work when there is none: ${discards}`);
     console.log('e2e ✓ universe done');
     app.exit(0);
   } catch (e) {

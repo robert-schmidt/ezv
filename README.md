@@ -176,7 +176,7 @@ command line always agree and updating ezv (Settings → Update, or `uv tool upg
   platform, and for TikTok and Instagram a secret that an open-source program cannot keep.
 - **Money:** nothing is paid for before its price is shown in a question you can refuse: the script, the video, a rewrite, the
   scenes you changed. Free steps say they are free. Every video has a spending limit; a running video can be stopped, and what
-  was made is kept and never paid for twice. It is all paid from your own credit on
+  was made is kept and never paid for twice. Stopping, deleting, replacing a key and leaving unsaved changes ask first too. It is all paid from your own credit on
   [OpenRouter](https://openrouter.ai) or [fal](https://fal.ai), and every question names the account that pays; the command line is free, the app after its trial needs a code.
 - **Updates:** a new version of the app is downloaded in the background from this repository's releases and installed when you
   press Restart to update, or the next time you quit. Videos being made carry on. The command line is updated on its own, in Settings.
