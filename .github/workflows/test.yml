@@ -9,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg   # the tests cut and measure real clips
       - run: uv venv -p ${{ matrix.python }} && uv pip install -e ".[test]"
       - run: .venv/bin/pytest -q
       - run: .venv/bin/ezv --version && .venv/bin/ezv options > /dev/null
