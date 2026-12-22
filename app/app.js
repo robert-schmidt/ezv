@@ -889,4 +889,5 @@ document.addEventListener('keydown', (e) => {
 ezv.onUpdate(update);
 ezv.onLog((line) => { const l = $('#fixlog'); if (l) { l.textContent += line + '\n'; l.scrollTop = l.scrollHeight; } });
 
-reload().then(() => show(S.app.cli && S.options ? 'new' : 'settings')).catch((e) => { main.textContent = words(e); });
+// once universe.js is there too: with no ezv installed the answer comes back before the page has read that file
+document.addEventListener('DOMContentLoaded', () => reload().then(() => show(S.app.cli && S.options ? 'new' : 'settings')).catch((e) => { main.textContent = words(e); }));

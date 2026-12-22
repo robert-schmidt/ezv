@@ -357,7 +357,8 @@ def hold(plan) -> dict:
         if c not in w["cast"] and isinstance(v, dict) and v.get("voice") in w.get("voices", ()):
             busy = {*w["voices"], *(x.get("voice") for x in plan["characters"].values() if isinstance(x, dict)), plan.get("dice", {}).get("cast", [{}])[0].get("voice")}
             sort = dice.VOICES[v["voice"]].split(",")[0]
-            v["voice"] = next((x for x, said in dice.VOICES.items() if x not in busy and said.split(",")[0] == sort), v["voice"])
+            left = [x for x in dice.VOICES if x not in busy]
+            v["voice"] = next((x for x in left if dice.VOICES[x].split(",")[0] == sort), (left or [v["voice"]])[0])  # of the same kind while there is one
     for k, p in (plan.get("places") or {}).items() if isinstance(plan.get("places"), dict) else ():
         if isinstance(p, dict) and k in w["places"]:
             p["look"] = w["places"][k]["look"]

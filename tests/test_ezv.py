@@ -890,6 +890,7 @@ def test_a_universe_casts_refines_ages_and_locks(studio, tmp_path):
     seen, say = studio
     u = universe.create("Night Shift", "A gas station where the customers are ghosts.", "claymation", mode="low")
     assert (u["slug"], u["type"], u["story"]) == ("night-shift", "story", "alone") and u["voice"] in dice.VOICES
+    universe.edit("night-shift", {"voice": "adam"})  # the narrator is rolled, and could be the voice Maya gets below
     assert universe.create("Night Shift")["slug"] == "night-shift-2" and universe.create("X")["look"]  # a look is rolled when none is given
     with pytest.raises(SystemExit):
         universe.create("  ")
@@ -948,7 +949,7 @@ def test_an_episode_keeps_its_universes_cast_look_and_past(studio, tmp_path, cap
     import copy
     from ezv import universe
     seen, say = studio
-    universe.create("Night Shift", "The dead always pay.", "claymation", story="continues", mode="low", type="comedy", overrides={"length": 20})
+    universe.create("Night Shift", "The dead always pay.", "claymation", story="continues", mode="low", type="comedy", overrides={"length": 20, "voice": "adam"})
     for n in ("Maya", "Otto"):
         universe.character("night-shift", n, "someone")
     say["script"] = [copy.deepcopy(PLAN)]
@@ -976,10 +977,13 @@ def test_an_episode_keeps_its_universes_cast_look_and_past(studio, tmp_path, cap
     assert "THE STORY SO FAR" in asked and "The machine speaks. Maya pays it." in asked and p2["universe"]["spark"][0] in asked
     assert "Otto ('otto') was chosen" in seen["chat"][-1][2][-1]["content"]
     assert engine.place_path(d2, p2, "shop").exists()  # the same picture, copied, not drawn
-    # a guest who took the voice of someone in the cast, here or not, gets another of the same kind
-    mine, p2["characters"]["ghost"] = p2["universe"]["cast"]["otto"]["voice"], {"name": "Ghost", "look": "pale", "voice": p2["universe"]["cast"]["otto"]["voice"]}
-    other = universe.hold(p2)["characters"]["ghost"]["voice"]
-    assert other not in p2["universe"]["voices"] and dice.VOICES[other].split(",")[0] == dice.VOICES[mine].split(",")[0] and p2["characters"]["otto"]["voice"] == mine
+    # a guest who took the voice of someone in the cast, here or not, gets another: of the same kind, or any when that was the only one
+    for mine, kind in (("bill", "male"), ("river", "")):
+        p3 = copy.deepcopy(p2)
+        p3["universe"]["cast"]["otto"]["voice"], p3["universe"]["voices"] = mine, ["lily", mine]
+        p3["characters"]["ghost"] = {"name": "Ghost", "look": "pale", "voice": mine}
+        other = universe.hold(p3)["characters"]["ghost"]["voice"]
+        assert other not in ("lily", mine) and dice.VOICES[other].startswith(kind) and p3["characters"]["otto"]["voice"] == mine
     # a rewrite cannot change who they are
     say["revise"] = {"changes": ["Maya is blonde"], "set": {"characters": {"maya": {"name": "Maya", "look": "blonde"}}, "style": "oil painting"}, "scenes": {"0": {**p2["scenes"][0], "say": "It talks."}}}
     writer.revise(d2, engine.load(d2), "make Maya blonde")
